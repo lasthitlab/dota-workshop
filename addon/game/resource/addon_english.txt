@@ -1,0 +1,9 @@
+﻿"lang"
+{
+	"Language"		"english"
+	"Tokens"
+	{
+		"addon_game_name"		"Mid 1v1 vs a Neural-Net Bot"
+		"lasthit_mid"		"Mid 1v1 vs a Neural-Net Bot"
+	}
+}

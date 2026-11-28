@@ -1,0 +1,9 @@
+﻿"lang"
+{
+	"Language"		"schinese"
+	"Tokens"
+	{
+		"addon_game_name"		"中路 1v1：神经网络机器人"
+		"lasthit_mid"		"中路 1v1：神经网络机器人"
+	}
+}

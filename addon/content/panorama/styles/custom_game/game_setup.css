@@ -1,0 +1,234 @@
+/* Sizes x0.75 of the x1.4 set (at x1.4 the panel ran off the screen). */
+/* GameSetup panel. Panorama CSS: flow-children instead of flexbox; no flex stretch, so widths are explicit.
+   Avoid width: 100% children inside a fit-children parent (it collapses to 0). */
+
+.EvSetupRoot {
+	width: 100%;
+	height: 100%;
+}
+
+.EvSetupPanel {
+	horizontal-align: center;
+	vertical-align: top;
+	margin-top: 45px;
+	width: 798px;
+	height: fit-children;
+	flow-children: down;
+	padding: 26px 29px;
+	background-color: #0d1117ee;
+	border: 1px solid #3a4250;
+	border-radius: 6px;
+	box-shadow: #000000aa 0px 0px 16px 0px;
+}
+
+.EvTitle {
+	font-size: 32px;
+	color: #f0f0f0;
+	font-weight: bold;
+	margin-bottom: 4px;
+}
+
+.EvSubtitle,
+.EvHint,
+.EvNote {
+	font-size: 16px;
+	color: #9aa4b2;
+	width: 735px;
+}
+
+.EvHint {
+	margin-left: 168px;
+	width: 567px;
+	margin-bottom: 4px;
+}
+
+.EvNote {
+	color: #e0b050;
+	margin-top: 6px;
+}
+
+.EvSection {
+	width: 735px;
+	height: fit-children;
+	flow-children: down;
+}
+
+.EvRow {
+	width: 735px;
+	height: fit-children;
+	flow-children: right;
+	margin-top: 10px;
+}
+
+.EvRowLabel {
+	width: 168px;
+	font-size: 18px;
+	color: #c8d0dc;
+	vertical-align: center;
+}
+
+.EvChoiceGroup {
+	width: 567px;
+	height: fit-children;
+	flow-children: right-wrap;
+}
+
+.EvChoice {
+	height: fit-children;
+	width: fit-children;
+	min-width: 94px;
+	padding: 6px 13px;
+	margin: 2px 6px 2px 0px;
+	background-color: #1e2530;
+	border: 1px solid #3a4250;
+	border-radius: 2px;
+	flow-children: right;
+	transition-property: background-color, border;
+	transition-duration: 0.1s;
+}
+
+.EvChoice Label {
+	font-size: 16px;
+	color: #c8d0dc;
+	horizontal-align: center;
+	vertical-align: center;
+}
+
+.EvChoice:hover {
+	background-color: #2a3442;
+}
+
+.EvChoice.EvSelected {
+	background-color: #2b5a8a;
+	border: 1px solid #6aa8e8;
+}
+
+.EvChoice.EvSelected Label {
+	color: #ffffff;
+}
+
+.EvChoice:disabled {
+	wash-color: #00000055;
+}
+
+.EvChoice.EvSelected:disabled {
+	wash-color: none;
+	background-color: #24496e;
+}
+
+.EvHeroChoice {
+	flow-children: down;
+	width: 130px;
+	min-width: 130px;
+	padding: 6px;
+}
+
+.EvHeroIcon {
+	width: 50px;
+	height: 50px;
+	horizontal-align: center;
+}
+
+.EvHeroName {
+	margin-top: 4px;
+	font-size: 15px;
+	width: 118px;
+	text-align: center;
+}
+
+.EvExperimentalTag {
+	font-size: 13px;
+	color: #e0b050;
+	width: 118px;
+	text-align: center;
+}
+
+.EvHeroChoice.EvExperimental {
+	border: 1px dashed #8a6a30;
+}
+
+.EvSlider {
+	width: 399px;
+	vertical-align: center;
+}
+
+.EvValue {
+	margin-left: 13px;
+	font-size: 16px;
+	color: #f0f0f0;
+	vertical-align: center;
+}
+
+.EvSeedEntry {
+	width: 189px;
+	height: 36px;
+	font-size: 16px;
+}
+
+.EvSmallButton {
+	margin-left: 8px;
+	padding: 6px 13px;
+	background-color: #1e2530;
+	border: 1px solid #3a4250;
+	border-radius: 2px;
+	vertical-align: center;
+}
+
+.EvSmallButton Label {
+	font-size: 16px;
+	color: #c8d0dc;
+}
+
+.EvSmallButton:disabled {
+	wash-color: #00000055;
+}
+
+.EvStatus {
+	margin-top: 15px;
+	font-size: 16px;
+	color: #9aa4b2;
+	width: 735px;
+}
+
+.EvStartButton {
+	margin-top: 0px;
+	horizontal-align: right;
+	vertical-align: center;
+	width: 210px;
+	height: 48px;
+	background-color: #2e7d32;
+	border: 1px solid #66bb6a;
+	border-radius: 4px;
+}
+
+.EvStartButton Label {
+	horizontal-align: center;
+	vertical-align: center;
+	font-size: 21px;
+	font-weight: bold;
+	color: #ffffff;
+	text-transform: uppercase;
+}
+
+.EvStartButton:hover {
+	background-color: #388e3c;
+}
+
+/* Guests and the locked state see the same tree, read-only. */
+.EvStartButton:disabled {
+	background-color: #2a3020;
+	border: 1px solid #3a4250;
+	wash-color: #00000066;
+}
+
+/* the options */
+.EvSetupBody {
+	width: 100%;
+	height: fit-children;
+	flow-children: down;
+}
+
+.EvHeader {
+	width: 100%;
+	height: fit-children;
+}

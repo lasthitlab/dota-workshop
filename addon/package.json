@@ -1,0 +1,15 @@
+{
+  "name": "lasthit-mid",
+  "private": true,
+  "description": "lasthit_mid: Dota 2 custom game with a neural-net bot (Panorama UI in TypeScript, server in hand-written Lua)",
+  "scripts": {
+    "build": "tsc -p src/panorama",
+    "dev": "tsc -p src/panorama --watch --preserveWatchOutput",
+    "test:lua": "python3 test/run_lua_checks.py",
+    "check": "npm run build && python3 -I test/check_ui.py && python3 test/run_lua_checks.py"
+  },
+  "devDependencies": {
+    "@moddota/panorama-types": "^1.39.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,9 @@
+<root>
+	<!-- lasthit_mid custom UI manifest. Paths are relative to content/dota_addons/lasthit_mid/panorama. -->
+	<Panel>
+		<!-- Replaces the default team select: mode / heroes / bot settings / Start (host only). -->
+		<CustomUIElement type="GameSetup" layoutfile="file://{resources}/layout/custom_game/game_setup.xml" />
+		<!-- Bot stats overlay, top right. -->
+		<CustomUIElement type="Hud" layoutfile="file://{resources}/layout/custom_game/hud.xml" />
+	</Panel>
+</root>

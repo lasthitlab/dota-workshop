@@ -1,0 +1,47 @@
+<root>
+	<styles>
+		<include src="file://{resources}/styles/custom_game/hud.css" />
+		<include src="file://{resources}/styles/custom_game/end_screen.css" />
+	</styles>
+	<scripts>
+		<include src="file://{resources}/scripts/custom_game/util.js" />
+		<include src="file://{resources}/scripts/custom_game/hud.js" />
+		<include src="file://{resources}/scripts/custom_game/end_screen.js" />
+	</scripts>
+	<Panel class="EvHudRoot" hittest="false">
+		<!-- last hits / denies of both sides, top centre under the top bar -->
+		<Panel id="CsPanel" class="EvCsPanel" hittest="false">
+			<Label id="CsRadiant" class="EvCsSide EvCsRadiant" text="" />
+			<Label id="CsDire" class="EvCsSide EvCsDire" text="" />
+		</Panel>
+		<Panel id="BotStatPanel" class="EvBotStatPanel">
+			<Panel class="EvBotStatHeader">
+				<Button id="BotStatToggle" class="EvHeaderButton">
+					<Label class="EvHeaderTitle" text="#lhl_hud_title" />
+				</Button>
+				<Button id="BotStatDump" class="EvDevButton">
+					<Label text="#lhl_hud_dump" />
+				</Button>
+			</Panel>
+			<Panel id="BotStatList" class="EvBotStatList">
+				<Label id="BotStatEmpty" class="EvBotLine" text="#lhl_hud_waiting" />
+			</Panel>
+		</Panel>
+		<!-- the result panel at game over (net table cs/end; end_screen.ts): Play again / Leave, the game still running -->
+		<Panel id="EndPanel" class="EvEndRoot" hittest="true">
+			<Panel class="EvEndBox">
+				<Label id="EndTitle" class="EvEndTitle" text="" />
+				<Label id="EndScore" class="EvEndScore" text="" />
+				<Label id="EndStatus" class="EvEndStatus" text="" />
+				<Panel class="EvEndButtons">
+					<Button id="ReplayButton" class="EvEndButton EvEndReplay">
+						<Label text="#lhl_end_replay" />
+					</Button>
+					<Button id="LeaveButton" class="EvEndButton EvEndLeave">
+						<Label text="#lhl_end_leave" />
+					</Button>
+				</Panel>
+			</Panel>
+		</Panel>
+	</Panel>
+</root>

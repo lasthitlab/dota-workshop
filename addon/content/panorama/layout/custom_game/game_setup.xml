@@ -1,0 +1,83 @@
+<root>
+	<styles>
+		<include src="file://{resources}/styles/custom_game/game_setup.css" />
+	</styles>
+	<scripts>
+		<include src="file://{resources}/scripts/custom_game/util.js" />
+		<include src="file://{resources}/scripts/custom_game/game_setup.js" />
+	</scripts>
+	<!-- One tree for every mode and role: game_setup.ts only toggles classes, visibility, values and enabled. -->
+	<Panel class="EvSetupRoot" hittest="false">
+		<Panel id="SetupPanel" class="EvSetupPanel">
+			<!-- Start at the top, beside the title: at the bottom it could be hidden below the screen's edge -->
+			<Panel class="EvHeader">
+				<Label class="EvTitle" text="#lhl_setup_title" />
+				<Button id="StartButton" class="EvStartButton">
+					<Label text="#lhl_start" />
+				</Button>
+			</Panel>
+			<Label id="StatusLine" class="EvStatus" text="" />
+			<Label class="EvSubtitle" text="#lhl_setup_rules" />
+			<Label id="HostNote" class="EvNote" text="#lhl_setup_host_only" />
+			<!-- the options scroll; the status line and the Start button stay in view (else the panel can run past the
+			     screen's bottom) -->
+			<Panel id="SetupBody" class="EvSetupBody">
+
+			<Panel class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_mode" />
+				<Panel id="ModeGroup" class="EvChoiceGroup" />
+			</Panel>
+
+			<Panel id="HumanSection" class="EvSection">
+				<Panel class="EvRow">
+					<Label class="EvRowLabel" text="#lhl_human_side" />
+					<Panel id="TeamGroup" class="EvChoiceGroup" />
+				</Panel>
+				<Panel class="EvRow">
+					<Label class="EvRowLabel" text="#lhl_human_hero" />
+					<Panel id="HumanHeroGroup" class="EvChoiceGroup EvHeroGroup" />
+				</Panel>
+			</Panel>
+
+			<Panel class="EvRow">
+				<Label id="Bot1Label" class="EvRowLabel" text="#lhl_bot_hero" />
+				<Panel id="Bot1HeroGroup" class="EvChoiceGroup EvHeroGroup" />
+			</Panel>
+			<Panel id="Bot2Row" class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_bot_dire" />
+				<Panel id="Bot2HeroGroup" class="EvChoiceGroup EvHeroGroup" />
+			</Panel>
+
+			<Panel class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_temperature" />
+				<Slider id="TempSlider" class="HorizontalSlider EvSlider" direction="horizontal" min="0.3" max="1.5" />
+				<Label id="TempValue" class="EvValue" text="0.70" />
+			</Panel>
+			<Label class="EvHint" text="#lhl_temperature_hint" />
+
+			<Panel class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_model" />
+				<Panel id="ModelGroup" class="EvChoiceGroup" />
+			</Panel>
+			<Label class="EvHint" text="#lhl_model_hint" />
+
+			<Panel class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_precision" />
+				<Panel id="PrecisionGroup" class="EvChoiceGroup" />
+			</Panel>
+			<Label class="EvHint" text="#lhl_precision_hint" />
+
+			<Panel class="EvRow">
+				<Label class="EvRowLabel" text="#lhl_seed" />
+				<!-- placeholder / maxchars only take effect at creation, so they live here, not in script. -->
+				<TextEntry id="SeedEntry" class="EvSeedEntry" maxchars="10" placeholder="#lhl_seed_placeholder" />
+				<Button id="SeedRandom" class="EvSmallButton">
+					<Label text="#lhl_seed_random_btn" />
+				</Button>
+				<Label id="SeedUsed" class="EvValue" text="" />
+			</Panel>
+
+			</Panel>
+		</Panel>
+	</Panel>
+</root>

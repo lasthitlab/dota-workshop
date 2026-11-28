@@ -1,0 +1,13 @@
+"AddonInfo"
+{
+	// Addon folder name: lasthit_mid (game/dota_addons/lasthit_mid, content/dota_addons/lasthit_mid).
+	// TODO: the map. A custom game needs its own compiled map in maps/; the plan is a copy of the standard dota map
+	// saved as lasthit_mid (Hammer, Workshop Tools). The bot was trained on the standard map's mid lane.
+	"maps"			"lasthit_mid"
+	"IsPlayable"	"1"
+	"TeamCount"		"2"
+	"lasthit_mid"
+	{
+		"MaxPlayers"	"2"
+	}
+}
