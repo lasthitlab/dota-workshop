@@ -17,11 +17,37 @@ under their own licences.
 |---|---|---|
 | [TypeScript](https://www.typescriptlang.org) | Apache 2.0 | dev dependency (`addon/package.json`), compiles `addon/src/panorama` |
 | [@moddota/panorama-types](https://github.com/ModDota/TypeScriptDeclarations) | MIT | dev dependency, Panorama API types |
-| `addon/game/scripts/vscripts/dev_debug.lua` | MIT | modelled on `mcp_debug.lua` of [ex3lite/Dota2_Workshop_MCP](https://github.com/ex3lite/Dota2_Workshop_MCP) (named in the file) |
+| `addon/game/scripts/vscripts/dev_debug.lua` | MIT | adapted from `src/data/debug-sdk/mcp_debug.lua` of [ex3lite/Dota2_Workshop_MCP](https://github.com/ex3lite/Dota2_Workshop_MCP); its JSON encoder and player lookup are taken over nearly verbatim. Notice below. |
 
 The bot's random streams (`luabot/rt/rng.lua`) reimplement the algorithms of the C++ standard library's
 `std::mt19937`, `std::mt19937_64`, `std::seed_seq`, `std::generate_canonical` and libc++'s
 `std::discrete_distribution`; no code is copied. `luabot/test/rng_ref.txt` is the output of those library classes.
+
+### Notice for dev_debug.lua (ex3lite/Dota2_Workshop_MCP)
+
+```
+MIT License
+
+Copyright (c) 2026 ex3lite
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Game
 

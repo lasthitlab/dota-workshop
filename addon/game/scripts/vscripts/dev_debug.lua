@@ -1,4 +1,4 @@
--- dev_debug.lua: the dev DebugSDK (server VM), after ex3lite/Dota2_Workshop_MCP's mcp_debug.lua (MIT), for the
+-- dev_debug.lua: the dev DebugSDK (server VM), adapted from ex3lite/Dota2_Workshop_MCP's mcp_debug.lua (MIT), for the
 -- addon dev loop (dev/con.py drives it over VConsole). Loaded by addon_game_mode.lua ONLY when the command line
 -- has -lhl_dev_sdk 1 (add it to the launch options): a player's game never registers these commands. Each command also refuses
 -- a caller that is a remote client (Convars:GetCommandClient() of a player other than the listen-server host), so
