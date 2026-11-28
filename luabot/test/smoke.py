@@ -2,13 +2,15 @@
 
 luabot/test/mock_api.lua stands in for the game (two heroes, creep waves, towers; no engine). The bot VM's
 worker_runtime/<name> loads are served from DIR (default luabot/rt/, where lua_net/build_model.py writes STEM's
-files). Think() runs three times per 0.1 s from DotaTime -1 (the bot's think rate), with the Workshop addon's shipped
-options plus --opt overrides. Prints the bot's orders, one line each, and a summary; exits 1 on a Lua error. A check
+files). Think() runs three times per 0.1 s from DotaTime -1 (the bot's think rate), with the options the addon gives a
+game (bots/bot_generic.lua's SHIPPED, the lobby's default temperature and precision, seed 7, then the stem's STEM_OPTS)
+plus --opt overrides. Prints the bot's orders, one line each, and a summary; exits 1 on a Lua error. A check
 that the whole runtime runs on a built model (observation, forward, heads, items, orders), not a measure of play.
 
     python luabot/test/smoke.py l4h --seconds 60
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -16,9 +18,29 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lua_net"))
 import run_lua  # noqa: E402
 
-SHIPPED = dict(drill_pull_at=0.01, drill_pull_attack=1, bot_net_argmax=1, bot_net_gate_sample=1, bot_net_type_sample=1,
-               bot_net_cell_sample=1, bot_net_legal=1, bot_net_towers=1, bot_net_commit_swing=1, bot_net_items="1",
-               luabot_q8wide=1, luabot_q8wm=511, luabot_rune_move=1, bot_net_seed=7)
+VS = ROOT / "addon/game/scripts/vscripts"
+
+
+def addon_options(stem: str) -> dict:
+    """The CFG a game gives STEM, as bots/bot_generic.lua's load_bot builds it: SHIPPED, the lobby's defaults
+    (lobby.lua: temperature, precision "fast" = int8), seed 7 and case 0, then STEM_OPTS[stem]."""
+    src = (VS / "bots/bot_generic.lua").read_text()
+    def table(name):
+        i = src.index(f"local {name} = {{") + len(f"local {name} = ")
+        d, j = 0, i
+        while True:
+            d += {"{": 1, "}": -1}.get(src[j], 0); j += 1
+            if d == 0:
+                return src[i:j]
+    L = run_lua.runtime()
+    def py(v):
+        return {k: py(x) for k, x in v.items()} if hasattr(v, "items") else v
+    shipped, stem_opts = (py(L.execute(f"return {table(n)}")) for n in ("SHIPPED", "STEM_OPTS"))
+    lobby = (VS / "lobby.lua").read_text()
+    temp = float(re.search(r"Lobby\.TEMP_DEFAULT = ([0-9.]+)", lobby).group(1))
+    int8 = int(re.search(r'precision = "(\w+)"', lobby).group(1) == "fast")
+    return {**shipped, "bot_net_temp": temp, "luabot_int8": int8, "bot_net_seed": 7, "bot_net_case": 0,
+            **stem_opts.get(stem, {})}
 
 
 def lua_val(v):
@@ -26,7 +48,7 @@ def lua_val(v):
 
 
 def run(stem, rt, seconds, luabot, opts, seed=1):
-    cfg = {**SHIPPED, **opts, "luabot_stem": stem}
+    cfg = {**addon_options(stem), **opts, "luabot_stem": stem}
     src = f'''
 local RTDIR, LUABOT = {lua_val(str(rt))}, {lua_val(str(luabot))}
 local dofile0 = dofile
