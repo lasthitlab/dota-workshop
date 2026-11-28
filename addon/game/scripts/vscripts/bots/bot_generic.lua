@@ -99,7 +99,6 @@ local function load_bot(cfg)
 	c.bot_net_temp = cfg.temp
 	c.luabot_int8 = cfg.int8
 	c.bot_net_seed = cfg.seed
-	c.bot_net_case = 0
 	-- the model the assembly ships (integ/assemble.sh STEM writes worker_runtime/luabot_stem.lua; none: SHIPPED's)
 	local sok, stem = pcall(dofile, "worker_runtime/luabot_stem")
 	if sok and type(stem) == "string" and stem ~= "" and stem ~= c.luabot_stem then

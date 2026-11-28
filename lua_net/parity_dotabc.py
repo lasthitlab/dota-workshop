@@ -49,7 +49,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     p, W, extra = export.load(model)
     assert "trope" in extra and "trms" in extra, "not a rotary-core model"
     root = Path(dm.__file__).resolve().parents[1]
-    inputs.set_subset(root / "configs/modifiers_5hero.json")
+    inputs.set_subset(root / "configs/modifier_inputs.json")
     inputs.set_kv_sets("A=6987,B=6997")
     p = jax.tree_util.tree_map(jnp.asarray, p)
     assert "chg" in p and "inv1" in p, "no act gate / inventory encoder in the file"
@@ -68,7 +68,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     kind = r.integers(0, 4, (T, U))
     for c, k in ((2, 0), (3, 1), (4, 2), (14, 3)):
         X[:, 2:, c] = np.where(kind[:, 2:] == k, 1.0, 0.0)
-    X[:, :, 28] = np.where(X[:, :, 14] > 0.5, r.choice([0.9, 1.72], (T, U)), X[:, :, 28])
+    X[:, :, 26] = np.where(X[:, :, 14] > 0.5, r.choice([0.9, 1.72], (T, U)), X[:, :, 26])  # a tower's base damage / 100
     X[:, :, 12] = r.random((T, U)) < 0.6
     X[:, 0, 12] = 0
     M = r.random((T, U)) < 0.6; M[:, 0] = True

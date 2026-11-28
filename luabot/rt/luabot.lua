@@ -6,14 +6,13 @@
 -- Globals read at load: LUABOT_CFG (the options below, set by bots/bot_generic.lua). The model is the pair
 -- worker_runtime/<stem>_net.lua + <stem>_tab.lua (lua_net/build_model.py), stem = CFG.luabot_stem.
 -- The model's layout comes from its file (botnet.lua): 49 unit columns (with the derived last-hitting columns 34 hits to
--- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 47 / 78. Both are whole-game layouts: steps from the horn (step =
+-- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 45 / 78. Both are whole-game layouts: steps from the horn (step =
 -- DotaTime / 0.1, nothing before 0), history 0 (the net's state cleared every RESET_STEPS steps, as training's
 -- 300-step windows), the lane or world frame, time of day, the two power rune spots' records, vitals, their hero listed
 -- beyond the rows' query, their hero's memory row within THEM_R, the clock / rune globals, the two rune spot targets and
 -- their pickup, our "seen by them" bit not an input.
--- Options (CFG keys): bot_net_argmax, gate/type/cell_sample, legal, seed, case, towers, commit_swing, temp, cell_temp,
--- items, prior, attack/change bias, tattn mode, cast, types; luabot_int8 (+ luabot_q8wide, luabot_q8wm, luabot_q8skip),
--- luabot_rune_move; drill_pull_at / drill_pull_attack (the first acting time; both > 0 to play).
+-- Options (CFG keys): bot_net_argmax, gate/type/cell_sample, legal, seed, towers, commit_swing, temp, items;
+-- luabot_int8 (+ luabot_q8wide, luabot_q8wm), luabot_rune_move; drill_pull_at / drill_pull_attack (the first acting time; both > 0 to play).
 local RT = "worker_runtime/"
 local CFG = LUABOT_CFG or {}
 local STEM = CFG.luabot_stem or "model"
@@ -30,27 +29,25 @@ local TAB = load_mod(STEM .. "_tab")
 local NETW = load_mod(STEM .. "_net")
 -- CONFIG.luabot_int8 1: the int8 forward plays (botnet.lua lin8)
 -- (luabot_q8wide 1: int8 weights, the input vector at the widest integer range the 2^25 lane bound allows, not int8)
--- (luabot_q8skip "a/b/..": matrices kept double, by name or name prefix ending in "." e.g. "tattn0.")
 local Q8W = (tonumber(CFG.luabot_q8wide) or 0) >= 1
 local Q8WM = tonumber(CFG.luabot_q8wm) or 127  -- (the weights' integer range: 127 int8; e.g. 511 10-bit, the input then narrower)
-local Q8S = {}
-for n in tostring(CFG.luabot_q8skip or ""):gmatch("[^/]+") do Q8S[n] = true end
-local NET = botnet.load(NETW, {int8 = (tonumber(CFG.luabot_int8) or 0) >= 1, int8_wide = Q8W, int8_skip = Q8S, int8_wm = Q8WM})
+local NET = botnet.load(NETW, {int8 = (tonumber(CFG.luabot_int8) or 0) >= 1, int8_wide = Q8W, int8_wm = Q8WM})
 
 local floor, sqrt, exp, log, cos, sin, atan2, abs, max, min = math.floor, math.sqrt, math.exp, math.log, math.cos, math.sin, math.atan2, math.abs, math.max, math.min
 local PI = math.pi
 local fmt = string.format
 
 local MAXU, NTYPE, NDIR, NRAD, NCELL = 16, 6, 16, 4, 64
-local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 47 / 78; 2 rune spot targets
+local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 45 / 78; 2 rune spot targets
 local LAYOUT = NET.layout                   -- the layout meta: {4, world, history, no_time, glob_add, band(, bounty)} (NG 90)
                                             -- or {5, world, history, band, bounty} (NG 78)
 local NTG = MAXU + NR                       -- the target head's choices: the unit slots, then the rune spot targets
--- unit columns (0-based): the 49-column layout has 34 hits to kill and 35 landing time, the 47-column one does not, so
--- the columns after them sit 2 lower: hero level / 30, backdoor protection, the fog row (remembered, since seen), the
--- world place (x y z), the vitals (6)
+-- unit columns (0-based): the 49-column layout has 23 our-hero flag, 24 zero, 34 hits to kill and 35 landing time; the
+-- 45-column one has none of them, so its columns from the facing on sit 2 lower (D) and those after the armor 4 lower:
+-- hero level / 30, backdoor protection, the fog row (remembered, since seen), the world place (x y z), the vitals (6)
 local LH_COLS = NF == 49
-local X_HLVL = LH_COLS and 36 or 34
+local D = LH_COLS and 0 or -2
+local X_HLVL = LH_COLS and 36 or 32
 local X_BDP, X_FOG, X_ABS, X_VIT = X_HLVL + 1, X_HLVL + 2, X_HLVL + 4, X_HLVL + 7
 -- globals (0-based): our health / 255, the standing order's type one-hot (6) and a standing move's cell (cos, sin,
 -- radius / 1200), the standing order's age, the ground ring (32), our mana, radiant, the clock's 6, their hero alive,
@@ -154,11 +151,9 @@ local function init(bot, now, pull_at)
   S.argmax = cfgnum("bot_net_argmax", 1) > 0
   local team = bot:GetTeam()
   S.team = team
-  S.rng = RNG.mt32({floor(pull_at * 1000), team, cfgnum("bot_net_seed", 0), cfgnum("bot_net_case", 0)})
+  S.rng = RNG.mt32({floor(pull_at * 1000), team, cfgnum("bot_net_seed", 0), 0})
   S.item_rng = RNG.mt64(cfgnum("bot_net_seed", 0) * 1000003 + team + 77)
-  local tm = cfgtext("bot_net_tattn")
-  S.tmode = tm == "staggered" and "staggered" or "sliding"
-  S.st = botnet.new_state(NET, S.tmode)
+  S.st = botnet.new_state(NET, "sliding")
   S.items = cfgtext("bot_net_items") ~= "" and TAB.items or nil
   S.inv_body = NET.inv1 ~= nil and S.items ~= nil
   S.self_mask = NET.t.self_mask
@@ -168,23 +163,14 @@ local function init(bot, now, pull_at)
     sm[13] = 0
     S.self_mask = sm
   end
-  S.type_prior = NET.t.type_logprior
-  S.prior = (S.type_prior and #S.type_prior == NTYPE) and cfgnum("bot_net_prior", 0) or 0
-  S.attack_bias = cfgnum("bot_net_attack_bias", 0)
-  S.change_bias = cfgnum("bot_net_change_bias", 0)
   S.commit_swing = cfgnum("bot_net_commit_swing", 0) >= 1
   S.commit_release = cfgnum("bot_net_commit_swing", 0) >= 2
   S.legal = cfgnum("bot_net_legal", 0) >= 1
   S.gate_sample = cfgnum("bot_net_gate_sample", 0) >= 1
   S.type_sample = cfgnum("bot_net_type_sample", 0) >= 1
   S.cell_sample = cfgnum("bot_net_cell_sample", 0) >= 1
-  S.cell_temp = cfgnum("bot_net_cell_temp", 1)
   S.temp = cfgnum("bot_net_temp", 0.7)
   S.towers = cfgnum("bot_net_towers", 0) >= 1
-  S.cast_on = cfgnum("bot_net_cast", 1) >= 1
-  S.types = {}
-  local tt = cfgtext("bot_net_types")
-  for k = 0, NTYPE - 1 do S.types[k] = tt == "" or tt:find(tostring(k), 1, true) ~= nil end
   S.win = nil
   S.last_type, S.last_ent, S.last_cell, S.last_change = -1, -1, -1, -1
   S.last_px, S.last_py = 0, 0
@@ -608,11 +594,11 @@ local function tokens(R, step, at_order, at)
       x[xo + 22] = (r.hp - pv[3]) / 255.0
       x[xo + 23] = 1
     end
-    x[xo + 24] = k == 0 and 1.0 or 0.0
-    x[xo + 26] = r.fx; x[xo + 27] = r.fy
-    x[xo + 28] = (la_tgt ~= nil and type(la_tgt) ~= "number" and r.ent == la_tgt) and 1.0 or 0.0
-    x[xo + 29] = r.dmg / 100; x[xo + 30] = r.spa / 2000; x[xo + 31] = r.apt / 1000
-    x[xo + 32] = r.pspeed / 1000; x[xo + 33] = r.rng / 1000; x[xo + 34] = r.armor / 100
+    if LH_COLS then x[xo + 24] = k == 0 and 1.0 or 0.0 end
+    x[xo + D + 26] = r.fx; x[xo + D + 27] = r.fy
+    x[xo + D + 28] = (la_tgt ~= nil and type(la_tgt) ~= "number" and r.ent == la_tgt) and 1.0 or 0.0
+    x[xo + D + 29] = r.dmg / 100; x[xo + D + 30] = r.spa / 2000; x[xo + D + 31] = r.apt / 1000
+    x[xo + D + 32] = r.pspeed / 1000; x[xo + D + 33] = r.rng / 1000; x[xo + D + 34] = r.armor / 100
     if r.kind <= 1 and (r.seen or k == 0 or r.fog > 0) then x[xo + X_HLVL + 1] = (r.level >= 0 and r.level or r.unit:GetLevel()) / 30.0 end
     if r.kind == TOWER and r.tier >= 2 then
       local b = S.bdp[r.ent]
@@ -966,7 +952,7 @@ local function think()
   do  -- history 0: training's isolated 300-step windows, the net's state cleared every RESET_STEPS steps
     local wi = floor(step / RESET_STEPS)
     if wi ~= S.win then
-      if S.win ~= nil then S.st = botnet.new_state(NET, S.tmode) end
+      if S.win ~= nil then S.st = botnet.new_state(NET, "sliding") end
       S.win = wi
     end
   end
@@ -993,8 +979,6 @@ local function think()
     end
   end
   local o = botnet.step(NET, S.st, f)
-  if S.prior ~= 0 then for k = 1, NTYPE do o.type[k] = o.type[k] - S.prior * S.type_prior[k] end end
-  o.type[ATTACK + 1] = o.type[ATTACK + 1] + S.attack_bias
   local x = f.x
   local anyt = false
   for k = 0, NTG - 1 do
@@ -1009,14 +993,14 @@ local function think()
     end
     anyt = anyt or tmask[k + 1]
   end
-  for k = 0, NTYPE - 1 do types[k + 1] = S.types[k] end
+  for k = 1, NTYPE do types[k] = true end
   if not anyt then types[ATTACK + 1] = false end
   local can_cast = false
-  if o.has_cast and S.cast_on then for sl = 0, NSLOT - 1 do if S.ab_ok[sl] then can_cast = true end end end
+  if o.has_cast then for sl = 0, NSLOT - 1 do if S.ab_ok[sl] then can_cast = true end end end
   if not can_cast then types[CAST + 1] = false end
   local keep = false
   if o.chg then
-    local c = o.chg + S.change_bias
+    local c = o.chg
     if S.argmax and not S.gate_sample then keep = c <= 0
     else keep = RNG.uniform(S.rng) >= 1 / (1 + exp(-c)) end
     types[NOOP + 1] = false
@@ -1025,7 +1009,7 @@ local function think()
     if not anyty then keep = true end
   end
   local typ = keep and NOOP or pick(o.type, 0, NTYPE, types, S.type_sample, -1)
-  local cell = pick(o.cell, 0, NCELL, nil, S.cell_sample, S.cell_sample and S.cell_temp or -1)
+  local cell = pick(o.cell, 0, NCELL, nil, S.cell_sample, S.cell_sample and 1 or -1)
   local target = pick(o.target, 0, NTG, tmask, false, -1)
   local swinging = x[14] > 0.5
   if swinging and not S.prev_swing then S.swing_t = now; S.swing_lat = bot:GetLastAttackTime() end

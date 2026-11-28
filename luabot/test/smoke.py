@@ -23,7 +23,7 @@ VS = ROOT / "addon/game/scripts/vscripts"
 
 def addon_options(stem: str) -> dict:
     """The CFG a game gives STEM, as bots/bot_generic.lua's load_bot builds it: SHIPPED, the lobby's defaults
-    (lobby.lua: temperature, precision "fast" = int8), seed 7 and case 0, then STEM_OPTS[stem]."""
+    (lobby.lua: temperature, precision "fast" = int8), seed 7, then STEM_OPTS[stem]."""
     src = (VS / "bots/bot_generic.lua").read_text()
     def table(name):
         i = src.index(f"local {name} = {{") + len(f"local {name} = ")
@@ -39,7 +39,7 @@ def addon_options(stem: str) -> dict:
     lobby = (VS / "lobby.lua").read_text()
     temp = float(re.search(r"Lobby\.TEMP_DEFAULT = ([0-9.]+)", lobby).group(1))
     int8 = int(re.search(r'precision = "(\w+)"', lobby).group(1) == "fast")
-    return {**shipped, "bot_net_temp": temp, "luabot_int8": int8, "bot_net_seed": 7, "bot_net_case": 0,
+    return {**shipped, "bot_net_temp": temp, "luabot_int8": int8, "bot_net_seed": 7,
             **stem_opts.get(stem, {})}
 
 

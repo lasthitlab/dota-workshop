@@ -2,10 +2,10 @@
 
     python luabot/test/test_botnet.py        (or pytest luabot/test)
 
-fixtures/nf49 and fixtures/nf47 are tiny random models (width 16, 2 mixer layers, 2 core layers of 4 heads, band 6)
+fixtures/nf49 and fixtures/nf45 are tiny random models (width 16, 2 mixer layers, 2 core layers of 4 heads, band 6)
 of the two layouts, 16 frames each, with a reference forward's float32 outputs in ref.npz: nf49 has the offset-bias
-LayerNorm core, nf47 the rotary RMSNorm core. They pin the forward of both layouts; lua_net/parity_dotabc.py checks
-the 47-column forward against dota-bc-bot's JAX code directly.
+LayerNorm core, nf45 the rotary RMSNorm core. They pin the forward of both layouts; lua_net/parity_dotabc.py checks
+the 45-column forward against dota-bc-bot's JAX code directly.
 """
 import sys
 import tempfile
@@ -20,13 +20,13 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 
 def test_fixtures():
-    for d in ("nf49", "nf47"):
+    for d in ("nf49", "nf45"):
         assert parity_check.check(FIX / d, tol=1e-5) == 0, d
 
 
 def load_error(edit) -> str:
-    """botnet.load on the nf47 fixture after edit(lines); the error text ('' when it loads)."""
-    lines = (FIX / "nf47/model.txt").read_text().splitlines()
+    """botnet.load on the nf45 fixture after edit(lines); the error text ('' when it loads)."""
+    lines = (FIX / "nf45/model.txt").read_text().splitlines()
     edit(lines)
     with tempfile.TemporaryDirectory() as tmp:
         src, net = Path(tmp) / "m.txt", Path(tmp) / "net.lua"

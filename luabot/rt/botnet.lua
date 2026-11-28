@@ -11,7 +11,7 @@
 -- Two layouts are supported, selected by the file's NF (bn2lua.py checks the header and the layout meta):
 --   49 unit columns, 90 globals: with the derived last-hitting columns 34 (hits to kill) and 35 (an attack's landing
 --     time), the shipped l4h model's;
---   47 unit columns, 78 globals: dota-bc-bot's (its consts G_HP .. G_RUNE).
+--   45 unit columns, 78 globals: dota-bc-bot's (its consts G_HP .. G_RUNE; no our-hero flag 23 / zero 24).
 -- Both have 16 unit slots and 2 rune-spot targets. The forward itself is the same for both; only the
 -- observation (luabot.lua) fills different columns.
 --
@@ -44,7 +44,8 @@ local NTOK = MAXU + 1
 local G90_UNREAD = {51, 52, 53, 55}  -- the 90-global layout's columns its model does not read (0-based; zeroed here)
 local exp, sqrt, cos, sin, floor = math.exp, math.sqrt, math.cos, math.sin, math.floor
 local S_SLOTS = 9                  -- item slots
-local LAYOUTS = {[49] = 90, [47] = 78}  -- unit columns -> globals
+local LAYOUTS = {[49] = 90, [45] = 78}  -- unit columns -> globals
+local X_DMG = {[49] = 28, [45] = 26}  -- the base damage / 100 column (0-based)
 
 local function zeros(n) local t = {} for i = 1, n do t[i] = 0 end return t end
 
@@ -192,7 +193,7 @@ function M.load(wt, opts)
   local q8skip = opts and opts.int8_skip or {}
   assert(W and W % HEADS == 0, "botnet: bad width")
   assert(wt.version == 3, "botnet: only version 3 weight files (the temporal attention core)")
-  assert(LAYOUTS[wt.NF] == wt.NG and wt.layout, "botnet: not the 49 / 90 or the 47 / 78 whole-game layout (bn2lua.py)")
+  assert(LAYOUTS[wt.NF] == wt.NG and wt.layout, "botnet: not the 49 / 90 or the 45 / 78 whole-game layout (bn2lua.py)")
   local unknown = {}
   for name, _ in pairs(t) do if not known_name(name) then unknown[#unknown + 1] = name end end
   if #unknown > 0 then
@@ -486,6 +487,7 @@ function M.step(net, st, f)
   -- the global token
   local g = B.gl
   local NFm = net.NF
+  local xdmg = X_DMG[NFm] + 1
   for i = 1, net.NG do g[i] = f.g[i] end
   if net.nss then g[3] = 0 end  -- (our "seen by them" bit is no input)
   if net.NG == 90 then for _, k in ipairs(G90_UNREAD) do g[k + 1] = 0 end end
@@ -594,7 +596,7 @@ function M.step(net, st, f)
           end
         end
         local ut  -- 1 tier-1 tower, 2 tier 2+ (base damage above 130), 3 melee, 4 ranged, 5 siege creep, 0 other
-        if x[xo + 15] > 0.5 then ut = x[xo + 29] * 100 > 130 and 2 or 1
+        if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > 130 and 2 or 1
         elseif x[xo + 3] > 0.5 then ut = 3 elseif x[xo + 4] > 0.5 then ut = 4 elseif x[xo + 5] > 0.5 then ut = 5 else ut = 0 end
         local utab = f.utab
         if ut > 0 and utab and ut < #utab then

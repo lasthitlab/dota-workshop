@@ -109,7 +109,7 @@ python -I addon/test/check_ui.py         # Panorama XML, file references, locali
 python luabot/test/smoke.py l4h          # the whole runtime on a built model, 60 s in a mock bot API
 ```
 
-**Parity against dota-bc-bot** (the 47-column forward). With dota-bc-bot's Python, write a reference: 330 random but
+**Parity against dota-bc-bot** (the 45-column forward). With dota-bc-bot's Python, write a reference: 330 random but
 valid frames (the core's 256-step ring wraps) and the JAX forward's heads and core state, with the core's bf16
 matmuls run in float32:
 
@@ -120,24 +120,27 @@ python lua_net/parity_dotabc.py check OUT                  # this repository's e
 
 `check` runs botnet.lua in LuaJIT with the JIT off and prints max |JAX - Lua| per head and for the core state;
 masked entries must agree exactly; it fails above 1e-3. On a 4-update W64 model trained on dota-bc-bot's test
-fixture, every head agrees to below 2.5e-7 and the core state to 8.9e-7 (|core| up to 3.0): float32 against double.
+fixture, every head agrees to below 2.0e-7 and the core state to 1.1e-6 (|core| up to 2.6): float32 against double.
 
 `luabot/test/fixtures/` holds two small models (width 16) with 16 frames each and a reference forward's float32
-outputs: `nf49` (offset-bias LayerNorm core) and `nf47` (rotary RMSNorm core). `test_botnet.py` checks botnet.lua
+outputs: `nf49` (offset-bias LayerNorm core) and `nf45` (rotary RMSNorm core). `test_botnet.py` checks botnet.lua
 against them at 1e-5 (the observed differences are below 2.5e-6).
 
 ## 6. Model layouts
 
 botnet.lua and luabot.lua run two unit-token layouts, chosen by the weight file's own header (`NF`):
 
-| | 49-column | 47-column |
+| | 49-column | 45-column |
 |---|---|---|
-| columns 34 / 35 | hits to kill / our hit's landing time (derived) | hero level / backdoor protection |
-| fog row, world place, vitals | 38, 40, 43 | 36, 38, 41 |
+| columns 23 / 24 | our-hero flag / 0 | facing |
+| base damage .. armor | 28 - 33 | 26 - 31 |
+| columns 34 / 35 | hits to kill / our hit's landing time (derived) | the fog row (remembered, since seen) |
+| hero level, backdoor protection | 36, 37 | 32, 33 |
+| fog row, world place, vitals | 38, 40, 43 | 34, 36, 39 |
 | temporal core | offset-bias (LayerNorm, biases, a learnt bias per head and offset) | rotary (RoPE, RMSNorm, no biases) |
 | models | the shipped `l4h` | dota-bc-bot's exports |
 
-The 49-column layout has 90 globals, the 47-column one 78 (dota-bc-bot's `G_*` indices; no constant 1, window clock, seen
+The 49-column layout has 90 globals, the 45-column one 78 (dota-bc-bot's `G_*` indices; no constant 1, window clock, seen
 bit or raze columns). Everything else (16 unit slots, 2 rune-spot targets, history 0 with the core's state cleared every 300
 steps, the ability / modifier / item inputs, the heads) is shared. Anything else is refused at load: another `NF`,
 `NG`, file version, layout meta, an unknown tensor name, or a rotary core with non-zero core biases or offset tables.
@@ -146,7 +149,7 @@ the two combinations that exist.
 
 **The 49-column path is temporary.** It exists only to keep `l4h` playable. Once a dota-bc-bot model replaces `l4h`
 as the shipped model, remove it: the `49` entries in `LAYOUTS` (bn2lua.py, botnet.lua), `LH_COLS` and the hits-to-kill
-/ landing-time block in luabot.lua (the column indices become constants), the offset-bias core in botnet.lua
+/ landing-time block and the 23 / 24 columns in luabot.lua (the column indices become constants), the offset-bias core in botnet.lua
 (`rel`, LayerNorm in the core, the core biases), `luabot/test/fixtures/nf49`, `STEM_OPTS.l4h` in bot_generic.lua and
 this section's table. docs/runtime.md lists the code by function.
 
@@ -156,7 +159,7 @@ LuaJIT 2.1 with the JIT off (lupa), one desktop core, W64, per 0.1 s step once t
 
 | model | ms / step | of which: embed, mixer, core, heads |
 |---|---|---|
-| 47-column (rotary core, dota-bc-bot W64) | 13.4 - 14.2 | 1.6, 5.4, 4.9 - 5.3, 1.6 |
+| 45-column (rotary core, dota-bc-bot W64) | 13.4 - 14.2 | 1.6, 5.4, 4.9 - 5.3, 1.6 |
 | 49-column (offset-bias core, `l4h`) | 13.4 - 13.9 | 1.3, 5.5, 5.1 - 5.3, 1.6 |
 
 `python lua_net/time_step.py DIR [--int8]` measures a parity directory. The game's VM is a different build of the
