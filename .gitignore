@@ -1,0 +1,13 @@
+# environments and caches
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+# built model files (lua_net/build_model.py) and weights: never in git
+luabot/rt/*_net.lua
+luabot/rt/*_tab.lua
+models/
+*.bin
+# dev outputs
+dev/run/
+addon/test/out/

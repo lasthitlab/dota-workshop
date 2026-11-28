@@ -1,0 +1,14 @@
+[project]
+name = "dota-workshop"
+version = "0.1.0"
+description = "The lasthit_mid Workshop addon's bot runtime tools: weight conversion, LuaJIT parity checks"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["numpy", "lupa"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["luabot/test"]
+python_files = ["test_*.py"]
