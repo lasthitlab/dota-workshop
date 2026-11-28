@@ -8,7 +8,7 @@ Accepted layouts (anything else is refused):
   * version 3 (the temporal attention core), MAXU 16, NTYPE 6, NCELL 64;
   * NF 49 / NG 90 (with the derived last-hitting columns 34 hits to kill, 35 landing time; the layout meta tensor
     "layout" [4, world, history, no_time, glob_add, band(, bounty period)], the marker "gadd" present exactly when
-    glob_add is 1) or NF 47 / NG 70 (dota-bc-bot's; "layout" [5, world, history, band, bounty period]);
+    glob_add is 1) or NF 47 / NG 78 (dota-bc-bot's; "layout" [5, world, history, band, bounty period]);
   * the rune-spot target keys "remb" and the ability max-pool "abmax.*" present.
 
 The output is `return {W =, version =, NF =, NG =, layout = {..}, t = {["name"] = {v1, ..}, ..}}`: the layout meta
@@ -24,7 +24,7 @@ import numpy as np
 
 MAXU, NTYPE, NCELL = 16, 6, 64
 # unit columns -> (globals, layout meta version, its lengths, name)
-LAYOUTS = {49: (90, 4, (6, 7), "49 / 90 (with the derived last-hitting columns)"), 47: (70, 5, (5,), "47 / 70 (dota-bc-bot)")}
+LAYOUTS = {49: (90, 4, (6, 7), "49 / 90 (with the derived last-hitting columns)"), 47: (78, 5, (5,), "47 / 78 (dota-bc-bot)")}
 LAYOUT_TENSOR = "layout"
 META = {"tattn", "trope", "trms", "self_mask", "type_logprior", "policy_version", "no_self_seen", "gadd"}
 CHUNK = 32768

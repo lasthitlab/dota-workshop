@@ -6,7 +6,7 @@
 -- Globals read at load: LUABOT_CFG (the options below, set by bots/bot_generic.lua). The model is the pair
 -- worker_runtime/<stem>_net.lua + <stem>_tab.lua (lua_net/build_model.py), stem = CFG.luabot_stem.
 -- The model's layout comes from its file (botnet.lua): 49 unit columns (with the derived last-hitting columns 34 hits to
--- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 47 / 70. Both are whole-game layouts: steps from the horn (step =
+-- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 47 / 78. Both are whole-game layouts: steps from the horn (step =
 -- DotaTime / 0.1, nothing before 0), history 0 (the net's state cleared every RESET_STEPS steps, as training's
 -- 300-step windows), the lane or world frame, time of day, the two power rune spots' records, vitals, their hero listed
 -- beyond the rows' query, their hero's memory row within THEM_R, the clock / rune globals, the two rune spot targets and
@@ -42,9 +42,9 @@ local PI = math.pi
 local fmt = string.format
 
 local MAXU, NTYPE, NDIR, NRAD, NCELL = 16, 6, 16, 4, 64
-local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 47 / 70; 2 rune spot targets
+local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 47 / 78; 2 rune spot targets
 local LAYOUT = NET.layout                   -- the layout meta: {4, world, history, no_time, glob_add, band(, bounty)} (NG 90)
-                                            -- or {5, world, history, band, bounty} (NG 70)
+                                            -- or {5, world, history, band, bounty} (NG 78)
 local NTG = MAXU + NR                       -- the target head's choices: the unit slots, then the rune spot targets
 -- unit columns (0-based): the 49-column layout has 34 hits to kill and 35 landing time, the 47-column one does not, so
 -- the columns after them sit 2 lower: hero level / 30, backdoor protection, the fog row (remembered, since seen), the
@@ -52,15 +52,15 @@ local NTG = MAXU + NR                       -- the target head's choices: the un
 local LH_COLS = NF == 49
 local X_HLVL = LH_COLS and 36 or 34
 local X_BDP, X_FOG, X_ABS, X_VIT = X_HLVL + 1, X_HLVL + 2, X_HLVL + 4, X_HLVL + 7
--- globals (0-based): our health / 255, the standing attack, the standing order's age, the ground ring (32), our mana,
--- radiant, the clock's 6, their hero alive, per rune spot its record (13: AVAILABLE, MISSING, since / 60 s, type one-hot
--- 10). The 90-global layout also has a constant 1 (3), the standing order's type one-hot from G_LAST (6, the attack's
--- at G_ATK) and its move cell (3) after it, and columns its model does not read (0)
+-- globals (0-based): our health / 255, the standing order's type one-hot (6) and a standing move's cell (cos, sin,
+-- radius / 1200), the standing order's age, the ground ring (32), our mana, radiant, the clock's 6, their hero alive,
+-- per rune spot its record (13: AVAILABLE, MISSING, since / 60 s, type one-hot 10). The 90-global layout also has a
+-- constant 1 (3) and columns its model does not read (0)
 local G90 = NG == 90
-local G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE
-if G90 then G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 1, 9, 16, 17, 54, 56, 57, 63, 64
-else G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 2, 3, 35, 36, 37, 43, 44 end
-local G_LAST, G_RSPOT = 7, 13
+local G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE
+if G90 then G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 1, 7, 16, 17, 54, 56, 57, 63, 64
+else G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 10, 11, 43, 44, 45, 51, 52 end
+local G_RSPOT = 13
 local RUNE, RUNE_ENT, NSPOT, RESET_STEPS, THEM_R = 6, -20, 2, 300, 1600
 local SPOT_X, SPOT_Y, SPOT_Z = {-1640, 1180}, {1112, -1216}, {41, 57}
 local RUNE_LOC = {"RUNE_POWERUP_1", "RUNE_POWERUP_2"}
@@ -527,15 +527,13 @@ local function tokens(R, step, at_order, at)
   if G90 then g[4] = 1.0 end
   local la_tgt = nil
   if at_order and S.last_type >= 0 then
-    if S.last_type == ATTACK then g[G_ATK + 1] = 1.0; la_tgt = S.last_ent end
-    if G90 then
-      g[G_LAST + S.last_type + 1] = 1.0
-      if S.last_type == MOVE and S.last_cell >= 0 then
-        local c = cellOf(S.last_px - me.x, S.last_py - me.y)
-        local a = floor(c / NRAD) * 2 * PI / NDIR
-        g[G_LAST + NTYPE + 1] = cos(a); g[G_LAST + NTYPE + 2] = sin(a); g[G_LAST + NTYPE + 3] = RADII[c % NRAD] / 1200
-      end
+    g[G_LAST + S.last_type + 1] = 1.0
+    if S.last_type == MOVE and S.last_cell >= 0 then
+      local c = cellOf(S.last_px - me.x, S.last_py - me.y)
+      local a = floor(c / NRAD) * 2 * PI / NDIR
+      g[G_LAST + NTYPE + 1] = cos(a); g[G_LAST + NTYPE + 2] = sin(a); g[G_LAST + NTYPE + 3] = RADII[c % NRAD] / 1200
     end
+    if S.last_type == ATTACK then la_tgt = S.last_ent end
     g[G_AGE + 1] = (step - S.last_change) / 10.0
   end
   do  -- radiant (world frame); the clock's (float32, as the training data's); their hero alive

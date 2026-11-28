@@ -46,7 +46,7 @@ stock `Action_PickUpRune` there is a no-op in a custom game (luabot option `luab
    creeps (enemy ones only when seen), the four mid towers, the two river rune spots; per row its kind, side, place
    in the lane frame (or world axes, by the layout meta), health, attack stats, facing, activity, incoming attack
    projectiles, vitals, level.
-3. **Tokens** (`tokens`): up to 16 unit slots of NF columns plus NG globals (90 for the 49-column layout, 70 for
+3. **Tokens** (`tokens`): up to 16 unit slots of NF columns plus NG globals (90 for the 49-column layout, 78 for
    the 47-column one: time, ground ring, standing order, mana, rune spot records, ...). The 49-column layout also fills columns 34 / 35 (hits to kill a creep, our hit's landing time);
    the 47-column layout has none, and its later columns sit 2 lower (table in the README, section 6).
 4. **Inventory, abilities, modifiers** (`invFeatures`, `abilFeatures`): the item slots, our 6 ability slots (their
@@ -89,7 +89,7 @@ stock `Action_PickUpRune` there is a no-op in a custom game (luabot option `luab
 A weight file (`bn2lua.py` reads all four encodings) has the header `MAGIC VERSION W NF NG MAXU NTYPE NCELL` and
 then one tensor per line (text) or per block (binary). Required: version 3 (the temporal attention core), 16 units,
 6 types, 64 cells, NF 49 with NG 90 and the layout meta tensor `layout` = `[4, world, history, no_time, glob_add,
-band(, bounty period)]`, or NF 47 with NG 70 and `layout` = `[5, world, history, band, bounty period]`; with `remb` (the rune-spot target embeddings) and `abmax.*` present and `gadd`
+band(, bounty period)]`, or NF 47 with NG 78 and `layout` = `[5, world, history, band, bounty period]`; with `remb` (the rune-spot target embeddings) and `abmax.*` present and `gadd`
 present exactly when `glob_add` is 1. `history` must be 0.
 
 Beside it, `<stem>_inputs.txt` (header `inputs 1`) lists the abilities with their behaviour bits, the KV rows of
