@@ -137,7 +137,8 @@ botnet.lua and luabot.lua run two unit-token layouts, chosen by the weight file'
 | temporal core | offset-bias (LayerNorm, biases, a learnt bias per head and offset) | rotary (RoPE, RMSNorm, no biases) |
 | models | the shipped `l4h` | dota-bc-bot's exports |
 
-Everything else (16 unit slots, 90 globals, 2 rune-spot targets, history 0 with the core's state cleared every 300
+The 49-column layout has 90 globals, the 47-column one 70 (dota-bc-bot's `G_*` indices; no constant, last-order
+one-hot / move cell or unread columns). Everything else (16 unit slots, 2 rune-spot targets, history 0 with the core's state cleared every 300
 steps, the ability / modifier / item inputs, the heads) is shared. Anything else is refused at load: another `NF`,
 `NG`, file version, layout meta, an unknown tensor name, or a rotary core with non-zero core biases or offset tables.
 The core is chosen by the file's tensors (`trope` and `trms` present: rotary), not by the layout; the table shows

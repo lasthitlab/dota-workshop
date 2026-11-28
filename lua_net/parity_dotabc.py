@@ -11,7 +11,7 @@ runs in bf16, are run in float32 here (jnp.bfloat16 swapped for float32 during t
 against double. The cast heads (conditioned on one slot in JAX) are evaluated once per slot.
 
 The frames follow the trainer's input rules: our hero in slot 0 and their hero in slot 1 with one kind column each;
-our "seen" bit (unit 0 feature 12, global 2) zero, as training masks them; modifiers from the training subset, their
+our "seen" bit (unit 0 feature 12) zero, as the trainer's expansion writes it; modifiers from the training subset, their
 kinds and features computed as dotabc.inputs does; the ability rows' KV columns, the hero rows and the unit-type rows
 taken from dotabc's tables at the frame's KV set. The Lua side gets those looked-up rows directly (as luabot.lua does
 from the model's companion tables).
@@ -43,7 +43,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     import jax
     import jax.numpy as jnp
     from dotabc import export, inputs, model as dm
-    from dotabc.consts import NG, NF, NRAZE, RAZE
+    from dotabc.consts import NG, NF
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, str(HERE / "bn2lua.py"), str(model), str(out / "net.lua")], check=True)
     p, W, extra = export.load(model)
@@ -72,7 +72,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     X[:, :, 12] = r.random((T, U)) < 0.6
     X[:, 0, 12] = 0
     M = r.random((T, U)) < 0.6; M[:, 0] = True
-    G = r.random((T, NG)).astype(np.float32); G[:, 2] = 0
+    G = r.random((T, NG)).astype(np.float32)
     A = r.random((T, 12, KA)).astype(np.float32)
     o_ = 2 + NSLOT
     A[:, :, 1] = np.arange(12)[None] >= NSLOT
@@ -124,7 +124,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
         L.append(f"F[{t + 1}] = (function() return {{{body},utab=utab}} end)()\n")
     L.append("return F\n")
     (out / "frames.lua").write_text("".join(L))
-    print(f"{out}: W {W}, {T} frames, KV set {inputs.KVS[ks]}, heroes {hid}; legacy globals {RAZE}..{RAZE + NRAZE} zeroed by both")
+    print(f"{out}: W {W}, {T} frames, KV set {inputs.KVS[ks]}, heroes {hid}")
 
 
 def main():

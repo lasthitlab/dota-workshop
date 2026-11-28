@@ -8,10 +8,11 @@
 --   local st = botnet.new_state(net, mode)             -- per game; mode "sliding" (default) or "staggered"
 --   local out = botnet.step(net, st, frame)
 --
--- Two unit-token layouts are supported, selected by the file's NF (bn2lua.py checks the header and the layout meta):
---   49 columns: with the derived last-hitting columns 34 (hits to kill) and 35 (an attack's landing time);
---   47 columns: without them (dota-bc-bot's layout).
--- Both have 90 globals, 16 unit slots and 2 rune-spot targets. The forward itself is the same for both; only the
+-- Two layouts are supported, selected by the file's NF (bn2lua.py checks the header and the layout meta):
+--   49 unit columns, 90 globals: with the derived last-hitting columns 34 (hits to kill) and 35 (an attack's landing
+--     time), the shipped l4h model's;
+--   47 unit columns, 70 globals: dota-bc-bot's (its consts G_HP .. G_RUNE).
+-- Both have 16 unit slots and 2 rune-spot targets. The forward itself is the same for both; only the
 -- observation (luabot.lua) fills different columns.
 --
 -- Two temporal cores are supported, selected by the file's tensors:
@@ -40,10 +41,10 @@ local MAXU, NTYPE, NCELL, HEADS = 16, 6, 64, 4   -- HEADS: the token mixer's poo
 local NSLOT_AB, KA, KMOD = 6, 27, 8
 local NA = 2 * NSLOT_AB
 local NTOK = MAXU + 1
-local RAZE, NRAZE = 51, 3          -- globals' 0-based index of the legacy cooldown columns (zeroed by the model)
+local G90_UNREAD = {51, 52, 53, 55}  -- the 90-global layout's columns its model does not read (0-based; zeroed here)
 local exp, sqrt, cos, sin, floor = math.exp, math.sqrt, math.cos, math.sin, math.floor
 local S_SLOTS = 9                  -- item slots
-local LAYOUTS = {[49] = true, [47] = true}
+local LAYOUTS = {[49] = 90, [47] = 70}  -- unit columns -> globals
 
 local function zeros(n) local t = {} for i = 1, n do t[i] = 0 end return t end
 
@@ -191,7 +192,7 @@ function M.load(wt, opts)
   local q8skip = opts and opts.int8_skip or {}
   assert(W and W % HEADS == 0, "botnet: bad width")
   assert(wt.version == 3, "botnet: only version 3 weight files (the temporal attention core)")
-  assert(LAYOUTS[wt.NF] and wt.NG == 90 and wt.layout, "botnet: not a 49- or 47-column whole-game layout (bn2lua.py)")
+  assert(LAYOUTS[wt.NF] == wt.NG and wt.layout, "botnet: not the 49 / 90 or the 47 / 70 whole-game layout (bn2lua.py)")
   local unknown = {}
   for name, _ in pairs(t) do if not known_name(name) then unknown[#unknown + 1] = name end end
   if #unknown > 0 then
@@ -487,7 +488,7 @@ function M.step(net, st, f)
   local NFm = net.NF
   for i = 1, net.NG do g[i] = f.g[i] end
   if net.nss then g[3] = 0 end  -- (our "seen by them" bit is no input)
-  for k = 0, NRAZE - 1 do g[RAZE + k + 1] = 0 end; g[RAZE + NRAZE + 2] = 0  -- (legacy columns)
+  if net.NG == 90 then for _, k in ipairs(G90_UNREAD) do g[k + 1] = 0 end end
   lin(net.glob, g, 0, h, 0)
   if net.inv1 and f.inv and #f.inv > 0 then
     local F = net.inv1.nin

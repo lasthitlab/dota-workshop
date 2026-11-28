@@ -5,11 +5,11 @@ model.txt), float64 binary ("bot_netb"), float32 binary ("bot_netf") or bf16 bin
 model.bin, meta tensors as float64). The header is "MAGIC VERSION W NF NG MAXU NTYPE NCELL".
 
 Accepted layouts (anything else is refused):
-  * version 3 (the temporal attention core), MAXU 16, NTYPE 6, NCELL 64, NG 90;
-  * NF 49 (with the derived last-hitting columns 34 hits to kill, 35 landing time) or NF 47 (without them);
-  * the layout meta tensor "layout": [4, world, history, no_time, glob_add, band(, bounty period)], with the
-    rune-spot target keys "remb" and the ability max-pool "abmax.*" present, and the marker "gadd" present exactly
-    when glob_add is 1.
+  * version 3 (the temporal attention core), MAXU 16, NTYPE 6, NCELL 64;
+  * NF 49 / NG 90 (with the derived last-hitting columns 34 hits to kill, 35 landing time; the layout meta tensor
+    "layout" [4, world, history, no_time, glob_add, band(, bounty period)], the marker "gadd" present exactly when
+    glob_add is 1) or NF 47 / NG 70 (dota-bc-bot's; "layout" [5, world, history, band, bounty period]);
+  * the rune-spot target keys "remb" and the ability max-pool "abmax.*" present.
 
 The output is `return {W =, version =, NF =, NG =, layout = {..}, t = {["name"] = {v1, ..}, ..}}`: the layout meta
 moves out of the tensor table into `layout`, and the core's offset tables are cut to the layout's band (the core's
@@ -22,9 +22,10 @@ from pathlib import Path
 
 import numpy as np
 
-MAXU, NTYPE, NCELL, NG = 16, 6, 64, 90
-LAYOUTS = {49: "49-column (with the derived last-hitting columns)", 47: "47-column"}
-LAYOUT_TENSOR, LAYOUT_VERSION = "layout", 4
+MAXU, NTYPE, NCELL = 16, 6, 64
+# unit columns -> (globals, layout meta version, its lengths, name)
+LAYOUTS = {49: (90, 4, (6, 7), "49 / 90 (with the derived last-hitting columns)"), 47: (70, 5, (5,), "47 / 70 (dota-bc-bot)")}
+LAYOUT_TENSOR = "layout"
 META = {"tattn", "trope", "trms", "self_mask", "type_logprior", "policy_version", "no_self_seen", "gadd"}
 CHUNK = 32768
 
@@ -41,8 +42,8 @@ def read(path):
     magic, (version, W, nf, ng, maxu, ntype, ncell) = head[0].decode(), (int(v) for v in head[1:8])
     assert magic in ("bot_net", "bot_netb", "bot_netf", "bot_neth"), f"{path}: not a weight file ({head[:1]})"
     assert version == 3, f"{path}: version {version}; only version 3 (the temporal attention core) is supported"
-    assert (maxu, ntype, ncell, ng) == (MAXU, NTYPE, NCELL, NG), f"{path}: header {head}: not 16 units / 6 types / 64 cells / 90 globals"
-    assert nf in LAYOUTS, f"{path}: {nf} unit columns; supported: {sorted(LAYOUTS)}"
+    assert (maxu, ntype, ncell) == (MAXU, NTYPE, NCELL), f"{path}: header {head}: not 16 units / 6 types / 64 cells"
+    assert nf in LAYOUTS and LAYOUTS[nf][0] == ng, f"{path}: {nf} unit columns / {ng} globals; supported: {[(k, v[0]) for k, v in LAYOUTS.items()]}"
     t = {}
     if magic == "bot_net":
         for line in data[nl + 1:].decode().splitlines():
@@ -67,11 +68,11 @@ def read(path):
                 h = np.frombuffer(data, "<u2", n, i).astype(np.uint32) << 16; i += 2 * n
                 t[name] = h.view(np.float32).astype(np.float64)
     v = t.pop(LAYOUT_TENSOR, None)
-    assert v is not None and v[0] == LAYOUT_VERSION and len(v) in (6, 7), f"{path}: layout meta {v}"
-    assert (v[4] == 1) == ("gadd" in t), f"{path}: glob_add {v[4]} but gadd {'gadd' in t}"
+    assert v is not None and v[0] == LAYOUTS[nf][1] and len(v) in LAYOUTS[nf][2], f"{path}: layout meta {v}"
+    assert (v[0] == 4 and v[4] == 1) == ("gadd" in t), f"{path}: layout {v} but gadd {'gadd' in t}"
     assert "remb" in t and len(t["remb"]) == 2 * W and "abmax.o.w" in t, f"{path}: no rune-spot keys / ability max-pool"
     assert "tattn" in t, f"{path}: no temporal attention core"
-    band = int(v[5])
+    band = int(v[5] if v[0] == 4 else v[3])
     L, H, T = (int(x) for x in t["tattn"])
     if T != band:  # the offset tables cut to the band
         assert T > band, f"{path}: core offset tables of {T} under the band {band}"
@@ -94,7 +95,7 @@ def main():
     assert len(sys.argv) == 3, __doc__
     src, out = sys.argv[1], Path(sys.argv[2])
     version, W, nf, ng, layout, t = read(src)
-    parts = [f"-- {Path(src).name} (bn2lua.py): version {version}, width {W}, {LAYOUTS[nf]} layout\n",
+    parts = [f"-- {Path(src).name} (bn2lua.py): version {version}, width {W}, {LAYOUTS[nf][3]} layout\n",
              "local t = {}\n"]
     for name, v in t.items():
         exact = name in META

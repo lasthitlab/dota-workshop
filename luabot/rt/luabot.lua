@@ -5,8 +5,8 @@
 --
 -- Globals read at load: LUABOT_CFG (the options below, set by bots/bot_generic.lua). The model is the pair
 -- worker_runtime/<stem>_net.lua + <stem>_tab.lua (lua_net/build_model.py), stem = CFG.luabot_stem.
--- The model's unit-token layout comes from its file (botnet.lua): 49 columns (with the derived last-hitting columns 34
--- hits to kill and 35 landing time) or 47 (without them). Both are whole-game layouts: steps from the horn (step =
+-- The model's layout comes from its file (botnet.lua): 49 unit columns (with the derived last-hitting columns 34 hits to
+-- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 47 / 70. Both are whole-game layouts: steps from the horn (step =
 -- DotaTime / 0.1, nothing before 0), history 0 (the net's state cleared every RESET_STEPS steps, as training's
 -- 300-step windows), the lane or world frame, time of day, the two power rune spots' records, vitals, their hero listed
 -- beyond the rows' query, their hero's memory row within THEM_R, the clock / rune globals, the two rune spot targets and
@@ -42,8 +42,9 @@ local PI = math.pi
 local fmt = string.format
 
 local MAXU, NTYPE, NDIR, NRAD, NCELL = 16, 6, 16, 4, 64
-local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 or 47 / 90 / 2 rune spot targets
-local LAYOUT = NET.layout                   -- the layout meta {4, world, history, no_time, glob_add, band(, bounty)}
+local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 47 / 70; 2 rune spot targets
+local LAYOUT = NET.layout                   -- the layout meta: {4, world, history, no_time, glob_add, band(, bounty)} (NG 90)
+                                            -- or {5, world, history, band, bounty} (NG 70)
 local NTG = MAXU + NR                       -- the target head's choices: the unit slots, then the rune spot targets
 -- unit columns (0-based): the 49-column layout has 34 hits to kill and 35 landing time, the 47-column one does not, so
 -- the columns after them sit 2 lower: hero level / 30, backdoor protection, the fog row (remembered, since seen), the
@@ -51,18 +52,21 @@ local NTG = MAXU + NR                       -- the target head's choices: the un
 local LH_COLS = NF == 49
 local X_HLVL = LH_COLS and 36 or 34
 local X_BDP, X_FOG, X_ABS, X_VIT = X_HLVL + 1, X_HLVL + 2, X_HLVL + 4, X_HLVL + 7
--- globals (0-based): radiant, the clock's 6, their hero alive, per rune spot its record (13: AVAILABLE, MISSING,
--- since / 60 s, type one-hot 10)
-local G_RAD, G_TIME, G_ALIVE, G_RUNE, G_RSPOT = 56, 57, 63, 64, 13
+-- globals (0-based): our health / 255, the standing attack, the standing order's age, the ground ring (32), our mana,
+-- radiant, the clock's 6, their hero alive, per rune spot its record (13: AVAILABLE, MISSING, since / 60 s, type one-hot
+-- 10). The 90-global layout also has a constant 1 (3), the standing order's type one-hot from G_LAST (6, the attack's
+-- at G_ATK) and its move cell (3) after it, and columns its model does not read (0)
+local G90 = NG == 90
+local G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE
+if G90 then G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 1, 9, 16, 17, 54, 56, 57, 63, 64
+else G_HP, G_ATK, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 2, 3, 35, 36, 37, 43, 44 end
+local G_LAST, G_RSPOT = 7, 13
 local RUNE, RUNE_ENT, NSPOT, RESET_STEPS, THEM_R = 6, -20, 2, 300, 1600
 local SPOT_X, SPOT_Y, SPOT_Z = {-1640, 1180}, {1112, -1216}, {41, 57}
 local RUNE_LOC = {"RUNE_POWERUP_1", "RUNE_POWERUP_2"}
 local function runeEnt(e) return type(e) == "number" and e >= RUNE_ENT and e < RUNE_ENT + NSPOT end
 local NSLOT, KA, KMOD = 6, 27, 8
 local NA = 2 * NSLOT
-local LAST, NGROUND = 7, 32
-local ORDER = LAST + NTYPE + 4 + NGROUND
-local RAZE, NRAZE = ORDER + 2, 3
 local RADII = {[0] = 200, 400, 800, 1200}
 local STEP_DT = 0.1
 local NOOP, MOVE, ATTACK, HOLD, CAST, STOP = 0, 1, 2, 3, 4, 5
@@ -72,7 +76,6 @@ local TOWER_STATS = {{hp = 1800, dmg = 90, spa = 818, apt = 600, pspeed = 750, r
                      {hp = 2500, dmg = 172, spa = 818, apt = 600, pspeed = 750, rng = 700, armor = 160}}
 local BACKDOOR_R, BACKDOOR_T = 900, 15
 local S_SLOTS, MAIN_SLOTS, ND = 9, 6, 5
-local RAZE_NAMES = {"nevermore_shadowraze1", "nevermore_shadowraze2", "nevermore_shadowraze3"}
 local ME, THEM = -1, -2              -- the heroes' ent; other units: their handle (a table)
 local UNSEEN = {}                    -- a projectile's caster we do not see
 
@@ -192,9 +195,10 @@ local function init(bot, now, pull_at)
   S.item_busy_until, S.item_busy, S.item_busy_charges = -1, nil, 0
   frame_init(bot)
   -- steps from the horn; the world axes or the lane frame
-  S.world, S.hist, S.no_time = LAYOUT[2] > 0.5, LAYOUT[3], LAYOUT[4] > 0.5
+  S.world, S.hist = LAYOUT[2] > 0.5, LAYOUT[3]
+  if G90 then S.no_time, S.bounty = LAYOUT[4] > 0.5, #LAYOUT > 6 and LAYOUT[7] or 180
+  else S.no_time, S.bounty = false, LAYOUT[5] end
   assert(S.hist == 0, "luabot: only history 0 models (the state cleared every RESET_STEPS steps)")
-  S.bounty = #LAYOUT > 6 and LAYOUT[7] or 180
   S.rad = team == TEAM_RADIANT
   if S.world then FR.dx, FR.dy, FR.lx, FR.ly, FR.ox, FR.oy = 1, 0, 0, 1, 0, 0 end
   S.t0 = 0
@@ -273,15 +277,7 @@ local function rows(bot)
   local enemy = team == TEAM_RADIANT and TEAM_DIRE or TEAM_RADIANT
   local loc = bot:GetLocation()
   local me = newrow(bot, ME, 0, 0, loc, round(loc.z), hpOf(bot), 0, false)
-  me.raze = {0, 0, 0, 0, 0}
-  for k = 1, NRAZE do
-    local a = bot:GetAbilityByName(RAZE_NAMES[k])
-    if a then
-      me.raze[k] = max(0.0, a:GetCooldownTimeRemaining())
-      if a:GetLevel() > 0 then me.raze[NRAZE + 2] = 1 end
-    end
-  end
-  me.raze[NRAZE + 1] = bot:GetMana()
+  me.mana = bot:GetMana()
   out[1] = facing(me)
   for _, h in ipairs(bot:GetNearbyHeroes(1800, true, BOT_MODE_NONE) or {}) do
     if h and h:IsAlive() and h:CanBeSeen() then  -- (no unseen hero row)
@@ -320,7 +316,7 @@ local function rows(bot)
       end
     end
   end
-  me.seen = false  -- (whether their team sees us is no input: g[2] and our x[12] 0)
+  me.seen = false  -- (whether their team sees us is no input: our x[12] 0)
   return out
 end
 
@@ -527,17 +523,20 @@ local function tokens(R, step, at_order, at)
   local gt = GameTime()
   f.gt = gt
   local g = f.g
-  g[1] = 0; g[2] = me.hp / 255.0; g[3] = 0; g[4] = 1.0  -- (no window clock; our "seen by them" bit no input)
+  g[G_HP + 1] = me.hp / 255.0
+  if G90 then g[4] = 1.0 end
   local la_tgt = nil
   if at_order and S.last_type >= 0 then
-    g[LAST + S.last_type + 1] = 1.0
-    if S.last_type == MOVE and S.last_cell >= 0 then
-      local c = cellOf(S.last_px - me.x, S.last_py - me.y)
-      local a = floor(c / NRAD) * 2 * PI / NDIR
-      g[LAST + NTYPE + 1] = cos(a); g[LAST + NTYPE + 2] = sin(a); g[LAST + NTYPE + 3] = RADII[c % NRAD] / 1200
+    if S.last_type == ATTACK then g[G_ATK + 1] = 1.0; la_tgt = S.last_ent end
+    if G90 then
+      g[G_LAST + S.last_type + 1] = 1.0
+      if S.last_type == MOVE and S.last_cell >= 0 then
+        local c = cellOf(S.last_px - me.x, S.last_py - me.y)
+        local a = floor(c / NRAD) * 2 * PI / NDIR
+        g[G_LAST + NTYPE + 1] = cos(a); g[G_LAST + NTYPE + 2] = sin(a); g[G_LAST + NTYPE + 3] = RADII[c % NRAD] / 1200
+      end
     end
-    if S.last_type == ATTACK then la_tgt = S.last_ent end
-    g[LAST + NTYPE + 4] = (step - S.last_change) / 10.0
+    g[G_AGE + 1] = (step - S.last_change) / 10.0
   end
   do  -- radiant (world frame); the clock's (float32, as the training data's); their hero alive
     g[G_RAD + 1] = (S.world and S.rad) and 1.0 or 0.0
@@ -564,15 +563,14 @@ local function tokens(R, step, at_order, at)
     end
     for k = 0, NR - 1 do f.m[MAXU + k + 1] = true; f.ent[MAXU + k + 1] = RUNE_ENT + k end  -- the spot targets (no token)
   end
-  for k = 1, NRAZE do g[RAZE + k] = me.raze[k] / 10.0 end
-  g[RAZE + NRAZE + 1] = me.raze[NRAZE + 1] / 1000; g[RAZE + NRAZE + 2] = me.raze[NRAZE + 2]
+  g[G_MANA + 1] = me.mana / 1000
   local gz = at.z
   for k = 0, NDIR - 1 do
     local a = k * 2 * PI / NDIR
     for j = 0, 1 do
       local rr = j == 1 and 400 or 200
       local qx, qy = world(at, rr * cos(a), rr * sin(a))
-      g[LAST + NTYPE + 4 + 2 * k + j + 1] = (ground(qx, qy) - gz) / 100
+      g[G_GROUND + 2 * k + j + 1] = (ground(qx, qy) - gz) / 100
     end
   end
   local u0 = me
@@ -673,7 +671,7 @@ local function invFeatures(bot, f)
   local h = S.items
   local SD = h.SD
   local Fw = SD + ND
-  local mana = f.g[RAZE + NRAZE + 1] * 1000
+  local mana = f.g[G_MANA + 1] * 1000
   local inv = f.inv
   for i = 1, S_SLOTS * Fw do inv[i] = 0 end
   for k = 0, S_SLOTS - 1 do
@@ -895,7 +893,7 @@ local function itemStep(bot, f, typ, step, now)
     S.item_busy_until = -1
   end
   if bot:IsUsingAbility() then return typ end
-  local mana, max_mana = f.g[RAZE + NRAZE + 1] * 1000, max(bot:GetMaxMana(), 1.0)
+  local mana, max_mana = f.g[G_MANA + 1] * 1000, max(bot:GetMaxMana(), 1.0)
   local sl, abs_ = {}, {}
   local any = false
   for k = 0, S_SLOTS - 1 do
@@ -914,7 +912,7 @@ local function itemStep(bot, f, typ, step, now)
     end
   end
   if not any then return typ end
-  local L = item_logits(h, S.st.carry, {f.g[2], f.g[RAZE + NRAZE + 1], mana / max_mana}, sl)
+  local L = item_logits(h, S.st.carry, {f.g[G_HP + 1], f.g[G_MANA + 1], mana / max_mana}, sl)
   local top = -1e300
   for i = 1, S_SLOTS + 1 do top = max(top, L[i]) end
   local p = {}
@@ -932,7 +930,7 @@ local function itemStep(bot, f, typ, step, now)
   else
     bot:Action_UseAbility(a)
   end
-  print("LUABOT_ITEM", now, S.team, step, name, sl[c].charges, f.g[2], mana / max_mana)
+  print("LUABOT_ITEM", now, S.team, step, name, sl[c].charges, f.g[G_HP + 1], mana / max_mana)
   return typ
 end
 
@@ -1031,10 +1029,6 @@ local function think()
   local typ = keep and NOOP or pick(o.type, 0, NTYPE, types, S.type_sample, -1)
   local cell = pick(o.cell, 0, NCELL, nil, S.cell_sample, S.cell_sample and S.cell_temp or -1)
   local target = pick(o.target, 0, NTG, tmask, false, -1)
-  if typ == CAST then  -- (one more draw of the stream per cast, all masked: kept so the decisions stay as they were)
-    local zero = {false, false, false}
-    pick({0, 0, 0}, 0, NRAZE, zero, S.type_sample, -1)
-  end
   local swinging = x[14] > 0.5
   if swinging and not S.prev_swing then S.swing_t = now; S.swing_lat = bot:GetLastAttackTime() end
   S.prev_swing = swinging
