@@ -66,19 +66,24 @@ The bot loads a model as two Lua chunks (the bot VM can load Lua and nothing els
   (`<model>_items.txt`) and the map's ground-height grid.
 
 ```bash
-python lua_net/build_model.py PATH/model.txt --ground PATH/ground.json --stem mymodel   # -> luabot/rt/mymodel_*.lua
+python lua_net/build_model.py PATH/model.txt --map PATH/dota-parse/maps/ID --stem mymodel   # -> luabot/rt/mymodel_*.lua
 ```
 
 - `model.txt` is dota-bc-bot's export (`scripts/train.py --out model.txt` writes `model.txt`, `model_inputs.txt` and
   `model_items.txt` side by side). The binary encodings (`bot_netf`, `bot_neth`) are read as well.
-- `ground.json` is the ground-height grid in [dota-parse](https://github.com/lasthitlab/dota-parse)'s format
-  (`{"origin", "step", "cells", "rows"}`, see its `docs/inputs.md`). It must be the grid the model's training data was
-  built with. It is game-derived data and not part of this repository.
+- `model_game.json` beside it holds the game values of the model's KV set (tower stats, the backdoor rule, the
+  clock, the KV attack values of heroes and creeps); dota-bc-bot's export writes it, `python -m dotabc.export game
+  BUILD OUT.json` writes it for an older model (`--game` names another file).
+- `--map` is the map the training data was built on, one of [dota-parse](https://github.com/lasthitlab/dota-parse)'s
+  `maps/<id>/`: its ground-height grid (`ground.json.gz`, `{"origin", "step", "cells", "rows"}`, see its
+  `docs/inputs.md`) and the power rune spawners in its fog file. `--ground GROUND.json` replaces the grid (a model
+  trained on another one). Map data is game-derived and not part of this repository.
 - The generated files are gitignored. Weights never go into git.
 
 **The shipped model** (`l4h`, the Workshop default) is not in this repository. Its three files (`l4h_u50.txt`,
-`l4h_u50_inputs.txt`, `l4h_u50_items.txt`) are a release asset of this repository; build it with `--stem l4h`. It
-uses the 49-column layout (section 6).
+`l4h_u50_inputs.txt`, `l4h_u50_items.txt`) are a release asset of this repository; build it with `--stem l4h`,
+`--game` a `python -m dotabc.export game 6997` file and `--ground` its training grid (origin -4096, step 64, 129
+cells). It uses the 49-column layout (section 6).
 
 ## 4. Building and installing the addon
 
@@ -141,11 +146,11 @@ botnet.lua and luabot.lua run two unit-token layouts, chosen by the weight file'
 | models | the shipped `l4h` | dota-bc-bot's exports |
 
 The 49-column layout has 90 globals, the 45-column one 78 (dota-bc-bot's `G_*` indices; no constant 1, window clock, seen
-bit or raze columns). Everything else (16 unit slots, 2 rune-spot targets, history 0 with the core's state cleared every 300
-steps, the ability / modifier / item inputs, the heads) is shared. Anything else is refused at load: another `NF`,
-`NG`, file version, layout meta, an unknown tensor name, or a rotary core with non-zero core biases or offset tables.
-The core is chosen by the file's tensors (`trope` and `trms` present: rotary), not by the layout; the table shows
-the two combinations that exist.
+bit or raze columns). Everything else (16 unit slots, 2 rune-spot targets, the core's context as training's crops,
+the ability / modifier / item inputs, the heads) is shared. Anything else is refused at load: another `NF`, `NG`,
+file version, layout meta, an unknown tensor name, a 45-column file without its `crop` / `tower_t2` meta or with core
+biases or offset tables (the format before the core's explicit metadata: export it again), or a core that is not
+the layout's.
 
 **The 49-column path is temporary.** It exists only to keep `l4h` playable. Once a dota-bc-bot model replaces `l4h`
 as the shipped model, remove it: the `49` entries in `LAYOUTS` (bn2lua.py, botnet.lua), `LH_COLS` and the hits-to-kill

@@ -1,5 +1,5 @@
 -- time_step.lua: botnet.step's milliseconds per step on a model and a frames file (parity_check.py's directory
--- format), sliding core: by window fill (steps 1-10, 141-150, 291-300, 301-end), and the parts at a full window
+-- format), one context: by window fill (steps 1-10, 141-150, 291-300, 301-end), and the parts at a full window
 -- (embed: globals / items / ability and unit tokens; mixer; core: pool + the temporal attention; heads). Globals set
 -- by the lines put before this file (time_step.py): BOTNETF, NETF, FRAMESF, INT8. now(): run_lua.py's clock.
 now = now or os.clock
@@ -7,7 +7,7 @@ local botnet = dofile(BOTNETF)
 local net = botnet.load(dofile(NETF), INT8 and {int8 = true, int8_wide = true, int8_wm = 511} or nil)
 local frames = dofile(FRAMESF)
 assert(#frames > 300, "time_step.lua: needs more than 300 frames (the core's window fills)")
-local st = botnet.new_state(net, "sliding")
+local st = botnet.new_state(net)  -- (one context from the first frame)
 local T = {}
 for t = 1, #frames do
   local a = now(); botnet.step(net, st, frames[t]); T[t] = now() - a

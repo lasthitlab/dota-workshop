@@ -1,10 +1,12 @@
-"""smoke.py STEM [--rt DIR] [--seconds S] [--luabot FILE] [--opt k=v ...]: luabot.lua for S game seconds in the mock API.
+"""smoke.py STEM [--rt DIR] [--seconds S] [--luabot FILE] [--hero KEY] [--them KEY] [--opt k=v ...]: luabot.lua for S
+game seconds in the mock API.
 
 luabot/test/mock_api.lua stands in for the game (two heroes, creep waves, towers; no engine). The bot VM's
 worker_runtime/<name> loads are served from DIR (default luabot/rt/, where lua_net/build_model.py writes STEM's
 files). Think() runs three times per 0.1 s from DotaTime -1 (the bot's think rate), with the options the addon gives a
 game (bots/bot_generic.lua's SHIPPED, the lobby's default temperature and precision, seed 7, then the stem's STEM_OPTS)
-plus --opt overrides. Prints the bot's orders, one line each, and a summary; exits 1 on a Lua error. A check
+plus --opt overrides (bot_net_temp, bot_net_seed, bot_net_type_sample, luabot_int8); --hero / --them: the heroes
+(mock_api.lua's HEROES: nevermore, queenofpain; default nevermore). Prints the bot's orders, one line each, and a summary; exits 1 on a Lua error. A check
 that the whole runtime runs on a built model (observation, forward, heads, items, orders), not a measure of play.
 
     python luabot/test/smoke.py l4h --seconds 60
@@ -47,7 +49,7 @@ def lua_val(v):
     return repr(v) if isinstance(v, str) else str(v)
 
 
-def run(stem, rt, seconds, luabot, opts, seed=1):
+def run(stem, rt, seconds, luabot, opts, seed=1, hero="nevermore", them="nevermore"):
     cfg = {**addon_options(stem), **opts, "luabot_stem": stem}
     src = f'''
 local RTDIR, LUABOT = {lua_val(str(rt))}, {lua_val(str(luabot))}
@@ -57,7 +59,7 @@ function dofile(p)
   if n then if not n:find("%.lua$") then n = n .. ".lua" end return dofile0(RTDIR .. "/" .. n) end
   return dofile0(p)
 end
-MOCK_SEED = {seed}
+MOCK_SEED, MOCK_HERO, MOCK_THEM = {seed}, {lua_val(hero)}, {lua_val(them)}
 dofile0({lua_val(str(Path(__file__).resolve().parent / "mock_api.lua"))})
 LUABOT_CFG = {{{", ".join(f"{k} = {lua_val(v)}" for k, v in cfg.items())}}}
 dofile0(LUABOT)
@@ -77,13 +79,15 @@ def main():
     ap.add_argument("--rt", type=Path, default=ROOT / "luabot/rt")
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--luabot", type=Path, default=ROOT / "luabot/rt/luabot.lua")
+    ap.add_argument("--hero", default="nevermore")
+    ap.add_argument("--them", default="nevermore")
     ap.add_argument("--opt", action="append", default=[])
     a = ap.parse_args()
     opts = {}
     for kv in a.opt:
         k, v = kv.split("=", 1)
         opts[k] = float(v) if v.replace(".", "", 1).lstrip("-").isdigit() else v
-    lines = run(a.stem, a.rt.resolve(), a.seconds, a.luabot.resolve(), opts)
+    lines = run(a.stem, a.rt.resolve(), a.seconds, a.luabot.resolve(), opts, hero=a.hero, them=a.them)
     kinds = {}
     for l in lines:
         print(l)

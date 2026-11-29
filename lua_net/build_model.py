@@ -1,23 +1,32 @@
-"""build_model.py MODEL.txt --ground GROUND.json [--stem STEM] [--out DIR]: a weight file as the bot's two Lua files.
+"""build_model.py MODEL.txt --map MAPDIR [--ground GROUND.json] [--game GAME.json] [--stem STEM] [--out DIR]: a weight
+file as the bot's two Lua files.
 
 Dota's bot VM has no file access beyond loading Lua chunks, so the model ships as Lua:
 
   DIR/<stem>_net.lua  the network (bn2lua.py; parameters rounded to float32)
   DIR/<stem>_tab.lua  the side tables: from MODEL_inputs.txt the abilities, modifiers, modifier kinds and KV rows
-                      (`T.kv`), from MODEL_items.txt the item head (`T.items`), and the map's ground-height grid
-                      (`T.ground`)
+                      (`T.kv`), from MODEL_items.txt the item head (`T.items`), from MODEL_game.json the game values
+                      of the model's KV set (`T.game`: tower stats, the backdoor rule, the clock's periods, the heroes'
+                      and creeps' KV attack values), and from the map the ground-height grid (`T.ground`) and the power
+                      rune spots (`T.map.runes`)
 
-MODEL.txt is dota-bc-bot's export (model.txt with model_inputs.txt and model_items.txt beside it) or the shipped
-release model. DIR defaults to luabot/rt/ and STEM to MODEL's stem; the addon selects a model by its stem.
+MODEL.txt is dota-bc-bot's export (model.txt with model_inputs.txt, model_items.txt and model_game.json beside it) or
+the shipped release model. DIR defaults to luabot/rt/ and STEM to MODEL's stem; the addon selects a model by its stem.
+GAME.json (default MODEL_game.json) is dota-bc-bot's `python -m dotabc.export game BUILD OUT.json` for the build the
+training data was parsed on.
 
-GROUND.json is the map's ground-height grid in dota-parse's format: {"origin": int, "step": int, "cells": N, "rows":
-N lists of N integer heights}, rows[gy][gx] the height at world (origin + gx * step, origin + gy * step). It must be
-the grid the model's training data was built with. It is not part of this repository.
+MAPDIR is one of dota-parse's maps/<id>/ (the map the training data was built on): its ground.json.gz, the ground
+grid {"origin": int, "step": int, "cells": N, "rows": N lists of N integer heights}, rows[gy][gx] the height at world
+(origin + gx * step, origin + gy * step), and its fog file fow.bin.gz (FOW3) with the rune spawners. --ground replaces
+the map's grid (a model trained on another grid). Neither is part of this repository.
 
-    python lua_net/build_model.py ~/models/l4h_u50.txt --ground ~/maps/ground.json --stem l4h
+    python lua_net/build_model.py ~/models/l4h_u50.txt --map ~/dota-parse/maps/7fc24ff13fcbe684 \
+        --ground ~/maps/ground_l4h.json --stem l4h
 """
 import argparse
+import gzip
 import json
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -110,8 +119,44 @@ def items(path: Path) -> list[str]:
     return out
 
 
-def ground(path: Path) -> list[str]:
+def read_json(path: Path):
+    b = path.read_bytes()
+    return json.loads(gzip.decompress(b) if path.suffix == ".gz" else b)
+
+
+def rune_spots(path: Path) -> list[tuple[int, int, int]]:
+    """The power rune spawners (RUNE_POWERUP_1, _2) of a FOW3 fog file (dota-parse's maps/<id>/fow.bin.gz: magic, the
+    grid N, the tree count, N * N cell bytes, 12 bytes per tree, then the 4 spawners (x, y, z doubles): power top,
+    power bottom, bounty top, bounty bottom), rounded as dota-parse's rune rows (Python round)."""
+    b = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
+    assert b[:4] == b"FOW3", f"{path}: not a FOW3 fog file"
+    n, nt = struct.unpack_from("<ii", b, 4)
+    o = 12 + n * n + 12 * nt
+    ns, = struct.unpack_from("<i", b, o)
+    assert ns == 4, f"{path}: {ns} rune spawners (expected 4)"
+    return [tuple(int(round(v)) for v in struct.unpack_from("<ddd", b, o + 4 + 24 * i)) for i in range(2)]
+
+
+def game(path: Path) -> list[str]:
+    """T.game: dota-bc-bot's model_game.json (dotabc.export.game_values) as Lua."""
     g = json.loads(path.read_text())
+    assert g.get("version") == 1, f"{path}: version {g.get('version')}, expected 1"
+
+    def lua(v):
+        if isinstance(v, dict):
+            return "{" + ",".join(f"[{lua_str(str(k))}]={lua(x)}" for k, x in v.items()) + "}"
+        if isinstance(v, list):
+            return "{" + ",".join(lua(x) for x in v) + "}"
+        if isinstance(v, str):
+            return lua_str(v)
+        return num(str(v))
+    for k in ("towers", "backdoor", "clock", "creeps", "heroes"):
+        assert k in g, f"{path}: no {k!r}"
+    return ["T.game = (function() return " + lua({k: g[k] for k in ("towers", "tower_t2", "backdoor", "clock", "creeps", "heroes", "kv_set")}) + " end)()"]
+
+
+def ground(path: Path) -> list[str]:
+    g = read_json(path)
     n, rows = int(g["cells"]), g["rows"]
     if len(rows) != n or any(len(r) != n for r in rows):
         raise ValueError(f"{path}: rows is not {n} x {n}")
@@ -123,7 +168,9 @@ def ground(path: Path) -> list[str]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("model", type=Path)
-    ap.add_argument("--ground", type=Path, required=True)
+    ap.add_argument("--map", type=Path, required=True)
+    ap.add_argument("--ground", type=Path)
+    ap.add_argument("--game", type=Path)
     ap.add_argument("--stem")
     ap.add_argument("--out", type=Path, default=HERE.parent / "luabot/rt")
     a = ap.parse_args()
@@ -131,8 +178,13 @@ def main() -> None:
     stem = a.stem or m.stem
     a.out.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, str(HERE / "bn2lua.py"), str(m), str(a.out / f"{stem}_net.lua")], check=True)
-    out = [f"-- {stem}_tab.lua (build_model.py): {m.stem}_inputs.txt, {m.stem}_items.txt, {a.ground.name}", "local T = {}"]
-    out += kv_tables(m.with_name(m.stem + "_inputs.txt")) + items(m.with_name(m.stem + "_items.txt")) + ground(a.ground)
+    gp = a.ground or a.map / "ground.json.gz"
+    gm = a.game or m.with_name(m.stem + "_game.json")
+    runes = rune_spots(a.map / "fow.bin.gz")
+    out = [f"-- {stem}_tab.lua (build_model.py): {m.stem}_inputs.txt, {m.stem}_items.txt, {gm.name}, map {a.map.name} "
+           f"(ground {gp.name})", "local T = {}"]
+    out += kv_tables(m.with_name(m.stem + "_inputs.txt")) + items(m.with_name(m.stem + "_items.txt")) + game(gm) + ground(gp)
+    out.append("T.map = {runes = " + arr(arr(str(v) for v in r) for r in runes) + "}  -- RUNE_POWERUP_1, _2: x, y, z")
     out.append("return T")
     p = a.out / f"{stem}_tab.lua"
     p.write_text("\n".join(out) + "\n")

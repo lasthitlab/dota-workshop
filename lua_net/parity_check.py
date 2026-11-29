@@ -3,7 +3,7 @@
 DIR holds frames.lua (the frames as Lua tables), ref.npz (the reference forward's outputs: type [T, 6], cell [T, 64],
 target [T, 16 + NR], chg [T, 1], slot [T, 6], cast_unit [T, 6, 16], cast_cell [T, 6, 64], core [T, W]) and the model as
 net.lua (bn2lua.py's chunk) or model.txt (converted into a temporary net.lua first). parity_dotabc.py gen writes such a
-directory from dota-bc-bot's JAX forward; luabot/test/fixtures/ holds two small ones.
+directory from dota-bc-bot's JAX forward; luabot/test/fixtures/ holds two small ones (test_botnet.py).
 
 run_parity.lua runs in LuaJIT 2.1 with the JIT off (run_lua.py). Prints max |ref - Lua| per head and for the core
 state; the masks (-1e9 entries) must agree exactly. Exit 1 when a mask differs or a difference exceeds the tolerance
@@ -24,10 +24,10 @@ U, NCELL = 16, 64
 def lua_outputs(net: Path, frames: Path, int8: bool = False) -> tuple[np.ndarray, list[str]]:
     sys.path.insert(0, str(HERE))
     import run_lua
-    head = (f'BOTNETF, NETF, FRAMESF, MODES, INT8 = "{HERE.parent / "luabot/rt/botnet.lua"}", "{net}", "{frames}", '
-            f'{{"sliding"}}, {"true" if int8 else "false"}\n')
+    head = (f'BOTNETF, NETF, FRAMESF, INT8 = "{HERE.parent / "luabot/rt/botnet.lua"}", "{net}", "{frames}", '
+            f'{"true" if int8 else "false"}\n')
     lines = run_lua.run(head + (HERE / "run_parity.lua").read_text())
-    A = np.array([[float(v) for v in l.split()[3:]] for l in lines if l.startswith("STEP")])
+    A = np.array([[float(v) for v in l.split()[2:]] for l in lines if l.startswith("STEP")])
     return A, [l for l in lines if not l.startswith("STEP")]
 
 

@@ -34,14 +34,15 @@ Back to the server: the bot VM cannot write anything the server reads, so the se
 (the time from its own think to a bot's first order in the tick, `BotRuntime.OrderFilter`) for the HUD.
 
 The order filter also turns the bot's move onto a river power-rune spot into a pickup of the rune there, since the
-stock `Action_PickUpRune` there is a no-op in a custom game (luabot option `luabot_rune_move`).
+stock `Action_PickUpRune` there is a no-op in a custom game (luabot.lua `rune_pick` issues the move).
 
 ## 2. One step
 
 `luabot.lua` `think()`, once per 0.1 s of game time from the horn (DotaTime 0):
 
-1. **State window.** The models are trained on 300-step windows with no history, so the network state is cleared
-   every 300 steps (`RESET_STEPS`).
+1. **Core context.** The temporal core sees what training's crops saw: the steps are cut into windows of the model's
+   crop length C (dota-bc-bot: the `crop` meta; l4h: 300), and a step of window w sees the steps from
+   max(0, w C - H), H the layout's history (`botnet.new_state(net, {crop, hist})`; H 0: a fresh context per window).
 2. **Rows** (`rows`, `wholeRows`): our hero, their hero (seen, or remembered within 1600 units: the fog row), lane
    creeps (enemy ones only when seen), the four mid towers, the two river rune spots; per row its kind, side, place
    in the lane frame (or world axes, by the layout meta), health, attack stats, facing, activity, incoming attack
@@ -66,34 +67,41 @@ stock `Action_PickUpRune` there is a no-op in a custom game (luabot option `luab
 
 | key | shipped | meaning |
 |---|---|---|
-| `luabot_stem` | first of `STEMS` | the model files' stem |
-| `drill_pull_at`, `drill_pull_attack` | 0.01, 1 | the first acting time; both > 0 to play |
+| `luabot_stem` | the lobby's model (`bot_models.lua`) | the model files' stem |
 | `bot_net_temp` | lobby (0.7) | the temperature of the sampled heads (type, cast slot) |
 | `bot_net_seed` | lobby | the draw streams' seed |
-| `bot_net_argmax` | 1 | heads greedy unless their `*_sample` option is on |
-| `bot_net_gate_sample`, `bot_net_type_sample`, `bot_net_cell_sample` | 1, 1 (l4h: 0), 1 | sample the act gate / type / cell |
-| `bot_net_legal` | 1 | own creeps targetable only as creeps (no own hero / tower) |
-| `bot_net_towers` | 1 | tower rows |
-| `bot_net_commit_swing` | 1 | 1: keep the target during the attack point; 2: until the attack is released |
-| `bot_net_items` | on | the item head |
-| `luabot_int8` | lobby | the int8 forward (`luabot_q8wide`, `luabot_q8wm` tune it) |
-| `luabot_rune_move` | 1 | rune pickups as moves (section 1) |
+| `bot_net_type_sample` | 1 (l4h: 0) | sample the action type and the cast slot (0: greedy) |
+| `luabot_int8` | lobby | the int8 forward (10-bit weights, the widest input range the lane bound allows) |
+
+The rest is fixed: the act gate and the move cell sampled (the cell at temperature 1), the target and the cast unit /
+cell greedy, of ours only creeps as targets, tower rows, an attack swing in its attack point keeps its target, the
+item head when the model has one, rune pickups as moves onto the spot, the first acting time 0.01 s.
 
 ## 4. Model files
 
 A weight file (`bn2lua.py` reads all four encodings) has the header `MAGIC VERSION W NF NG MAXU NTYPE NCELL` and
 then one tensor per line (text) or per block (binary). Required: version 3 (the temporal attention core), 16 units,
-6 types, 64 cells, NF 49 with NG 90 and the layout meta tensor `layout` = `[4, world, history, no_time, glob_add,
-band(, bounty period)]`, or NF 45 with NG 78 and `layout` = `[5, world, history, band, bounty period]`; with `remb` (the rune-spot target embeddings) and `abmax.*` present and `gadd`
-present exactly when `glob_add` is 1. `history` must be 0.
+6 types, 64 cells, and one of:
+
+- NF 45 with NG 78 (dota-bc-bot): `layout` = `[5, world, history, band, bounty period]`, `crop` = `[the training
+  crop's loss steps]`, `tower_t2` = `[the tower tier split]`, the rotary core with its explicit metadata: `tattn` =
+  `[blocks, heads, band]`, `trope`, `trms`, the core's linears with weights only (a file with `tattnN.rel` or core
+  biases is from before that format and is refused: export it again);
+- NF 49 with NG 90 (l4h): `layout` = `[4, world, history, no_time, glob_add 0, band(, bounty period)]`, the
+  offset-bias core (biases, `tattnN.rel`); its crop is 300 and its tier split 130 (botnet.lua's constants).
+
+Both need `remb` (the rune-spot target embeddings) and `abmax.*`.
 
 Beside it, `<stem>_inputs.txt` (header `inputs 1`) lists the abilities with their behaviour bits, the KV rows of
 abilities per level, heroes and unit types, and the kept modifiers with their kinds; `<stem>_items.txt` (header
-`bot_net_items 1 ...`) holds the item head. `build_model.py` turns both into `<stem>_tab.lua` together with the
-ground grid.
+`bot_net_items 1 ...`) holds the item head and `<stem>_game.json` (dota-bc-bot's `dotabc.export.write_game`, or
+`python -m dotabc.export game BUILD OUT.json`) the game values of the model's KV set: the tower stats, the backdoor
+rule, the clock's periods, the lane creeps' and heroes' KV attack point and projectile speed, the creeps' base armor.
+`build_model.py` turns them into `<stem>_tab.lua` together with the map's ground grid and power rune spots (dota-parse's
+`maps/<id>/`: `ground.json.gz`, the spawners in `fow.bin.gz`).
 
 `<stem>_net.lua` is `return {W =, version =, NF =, NG =, layout = {...}, t = {[name] = {...}}}` with the parameters
-rounded to float32 and the core's offset tables cut to the band. LuaJIT limits the constants per function, so each
+rounded to float32 and the offset-bias core's offset tables cut to the band. LuaJIT limits the constants per function, so each
 tensor is its own function, in chunks of 32768 values.
 
 ## 5. The forward
@@ -105,8 +113,8 @@ tensor is its own function, in chunks of 32768 values.
   the global token, abilities (`ab1` / `ab2` + `abemb`) max-pooled per hero through `abmax.o` / `abmax.t` into the
   hero tokens, modifiers (`mod.*`) into their unit's token, KV rows (`hkv`, `ukv`).
 - **Mixer**: `layerN` blocks (gated, with a latent-query pool), then the pool of the global and unit tokens (`pool`).
-- **Temporal core**: `tattnN` blocks over the last `band` steps in a ring of `band` keys (`sliding`: every step sees
-  the full window). Rotary core: RMSNorm, the query and the new key rotated by the step's position (GPT-NeoX halves,
+- **Temporal core**: `tattnN` blocks over the steps of the context (section 2), at most the last `band`, in a ring
+  of `band` keys. Rotary core: RMSNorm, the query and the new key rotated by the step's position (GPT-NeoX halves,
   frequencies `trope^(-2i/D)` in float32), no biases. Offset-bias core: LayerNorm, biases, `rel[head][offset]` added
   to the scores.
 - **Heads**: `type`, `cell`, the target (`q` . `k` over unit tokens and `remb`), `chg` (the act gate), the cast slot
@@ -122,7 +130,7 @@ Once a 45-column model replaces `l4h` as the shipped model:
 | file | what goes |
 |---|---|
 | `lua_net/bn2lua.py` | `49` in `LAYOUTS` |
-| `luabot/rt/botnet.lua` | `[49]` in `LAYOUTS` and `X_DMG`; the offset-bias core: `rel` (load, size check, the score term), the LayerNorm branch of `norm` in `tattn_step` and the core biases (the rotary core requires them to be zero, so they can be dropped from the file format check too); `ln` if nothing else uses it |
+| `luabot/rt/botnet.lua` | `[49]` in `LAYOUTS` and `X_DMG`, `L4H_TOWER_T2`, `L4H_CROP`, `no_self_seen`; the offset-bias core: `rel` (load, size check, the score term), the LayerNorm branch of `norm` in `tattn_step` and the core biases from the file (the rotary core's zero ones then go too: `lin` without a bias); `ln` if nothing else uses it |
 | `luabot/rt/luabot.lua` | `LH_COLS`, `D`, the column 23 write and the `if k > 0 and LH_COLS` block (hits to kill, landing time) in `tokens`; `X_HLVL` etc. become constants 32 .. 39 |
 | `addon/.../bots/bot_generic.lua` | `STEM_OPTS.l4h`, the default stem |
 | `luabot/test/fixtures/nf49`, `test_botnet.py` | the 49-column fixture |

@@ -53,7 +53,7 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     inputs.set_kv_sets("A=6987,B=6997")
     p = jax.tree_util.tree_map(jnp.asarray, p)
     assert "chg" in p and "inv1" in p, "no act gate / inventory encoder in the file"
-    heads, band = p["tattn"][0]["rel"].shape
+    heads, band = p["tattn"][0]["qkv"]["w"].shape[2], int(extra["layout"][3])
     ma = dm.ModelArgs(width=W, layers=len(p["layers"]), latents=p["layers"][0]["pq"].shape[0], tattn=len(p["tattn"]),
                       tattn_heads=heads, band=band, attn="einsum")
     r = np.random.default_rng(seed)

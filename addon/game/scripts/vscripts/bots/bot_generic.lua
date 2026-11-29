@@ -8,18 +8,10 @@
 -- loads the luabot (worker_runtime/luabot.lua = luabot/rt, copied by integ/assemble.sh).
 -- (Convars and net tables do not exist in the bot VM; hidden modifiers are not visible to the bot API.)
 
-local STEP_DT = 0.1 -- the luabot's decision period (seconds of game time)
-local DEV_TIMING = 0 -- (dev) > 0: print this many think timings (RealTime) for the stats-channel check
-
--- The shipped options (luabot.lua's CFG keys).
+-- The shipped options (luabot.lua's CFG keys; the lobby adds its temperature, precision and seed, bot_models.lua the
+-- model's stem). The rest of luabot.lua's play is fixed (its header).
 local SHIPPED = {
-	drill_pull_at = 0.01, drill_pull_attack = 1, bot_net_argmax = 1,
-	bot_net_gate_sample = 1, bot_net_type_sample = 1, bot_net_cell_sample = 1, bot_net_legal = 1,
-	bot_net_towers = 1, bot_net_commit_swing = 1, bot_net_items = "on", luabot_q8wide = 1, luabot_q8wm = 511,
-	-- rune pickup as a move to the spot; the server's order filter makes it a pickup (bot_runtime.lua runePickup)
-	luabot_rune_move = 1,
-	-- the model (worker_runtime/<stem>_net.lua + _tab.lua, integ/assemble.sh STEMS): the first shipped stem
-	luabot_stem = "l4h",
+	bot_net_type_sample = 1, -- the action type and the cast slot sampled
 }
 
 -- Per-model options over SHIPPED (applied after the lobby's model choice). l4h (the 49-column release model) plays
@@ -32,7 +24,6 @@ local team = GetBot():GetTeam()
 local state = "wait" -- wait -> run | dead (load failed)
 local luabot_think = nil
 local waits = 0
-local timed = 0
 
 local function stack(unit, name)
 	local i = unit:GetModifierByName(name)
@@ -99,19 +90,15 @@ local function load_bot(cfg)
 	c.bot_net_temp = cfg.temp
 	c.luabot_int8 = cfg.int8
 	c.bot_net_seed = cfg.seed
-	-- the model the assembly ships (integ/assemble.sh STEM writes worker_runtime/luabot_stem.lua; none: SHIPPED's)
-	local sok, stem = pcall(dofile, "worker_runtime/luabot_stem")
-	if sok and type(stem) == "string" and stem ~= "" and stem ~= c.luabot_stem then
-		c.luabot_stem = stem
-	end
-	-- the lobby's model choice (an index into bot_models.lua, the shipped stems in the lobby's order)
+	-- the lobby's model choice: an index into bot_models.lua (integ/assemble.sh STEMS, the lobby's order); no such
+	-- model: the bot does not play (no silent other model)
 	local mok, models = pcall(dofile, "bot_models")
-	if mok and type(models) == "table" and models[cfg.model + 1] ~= nil then
-		c.luabot_stem = models[cfg.model + 1]
-	elseif cfg.model ~= 0 then
-		print(string.format("[lhl-bot] team %d: model index %d not in bot_models (%s): %s", team, cfg.model,
-			tostring(models), c.luabot_stem))
+	if not (mok and type(models) == "table" and models[cfg.model + 1] ~= nil) then
+		print(string.format("[lhl-bot] team %d: model index %d not in bot_models (%s): the bot does not play", team,
+			cfg.model, tostring(models)))
+		return nil
 	end
+	c.luabot_stem = models[cfg.model + 1]
 	for k, v in pairs(STEM_OPTS[c.luabot_stem] or {}) do c[k] = v end
 	rawset(_G, "LUABOT_CFG", c)
 	local previous = rawget(_G, "Think")
@@ -145,7 +132,6 @@ function Think()
 		state = luabot_think and "run" or "dead"
 		if state == "dead" then return end
 	end
-	local t0 = timed < DEV_TIMING and RealTime() or nil
 	local ok, err = pcall(luabot_think)
 	if not ok then
 		print("[lhl-bot] team " .. team .. ": think error: " .. tostring(err))
@@ -153,8 +139,4 @@ function Think()
 		return
 	end
 	if trace then heartbeat() end
-	if t0 then
-		timed = timed + 1
-		print(string.format("[lhl-bot] timing team=%d dota=%.3f t0=%.6f t1=%.6f", team, DotaTime(), t0, RealTime()))
-	end
 end

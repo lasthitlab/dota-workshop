@@ -5,34 +5,40 @@
 --
 --   local botnet = dofile("botnet.lua")
 --   local net = botnet.load(weights [, {int8 = true}])  -- weights: lua_net/bn2lua.py's chunk
---   local st = botnet.new_state(net, mode)             -- per game; mode "sliding" (default) or "staggered"
---   local out = botnet.step(net, st, frame)
+--   local st = botnet.new_state(net [, {crop = C, hist = H}])  -- per game (none: one context from the first step)
+--   local out = botnet.step(net, st, frame [, t])      -- t: the step's index (default: the steps so far)
 --
 -- Two layouts are supported, selected by the file's NF (bn2lua.py checks the header and the layout meta):
---   49 unit columns, 90 globals: with the derived last-hitting columns 34 (hits to kill) and 35 (an attack's landing
---     time), the shipped l4h model's;
---   45 unit columns, 78 globals: dota-bc-bot's (its consts G_HP .. G_RUNE; no our-hero flag 23 / zero 24).
+--   45 unit columns, 78 globals: dota-bc-bot's (its consts G_HP .. G_RUNE), with the rotary core;
+--   49 unit columns, 90 globals: the shipped l4h model's (with the derived last-hitting columns 34 hits to kill and
+--     35 an attack's landing time), with the offset-bias core.
 -- Both have 16 unit slots and 2 rune-spot targets. The forward itself is the same for both; only the
 -- observation (luabot.lua) fills different columns.
 --
--- Two temporal cores are supported, selected by the file's tensors:
---   rotary core ("trope" present, "trms" present): dota-bc-bot's. Each step's query and new key rotated by the step's
---     position in the cache (GPT-NeoX halves, base trope[1]), RMSNorm (eps 1e-5) for ln1 / ln2 / tln, the core's
---     linears without bias, no offset bias table. The file's tattn biases and rel tables must then be all zero (they
---     are written but never used by the trainer); anything else is refused.
---   offset-bias core (neither present): LayerNorm (gain only, eps 1e-5), linears with bias, a learnt bias per head and
---     offset (tattnN.rel [heads][window]).
+-- The temporal cores, by the layout:
+--   rotary (dota-bc-bot; "trope", "trms"; "tattn" = [blocks, heads, band] the core's explicit metadata): each step's
+--     query and new key rotated by the step's position in its context (GPT-NeoX halves, base trope[1]), RMSNorm
+--     (eps 1e-5) for ln1 / ln2 / tln, linears without bias (the file has none), no offset table;
+--   offset-bias (l4h): LayerNorm (gain only, eps 1e-5), linears with bias, a learnt bias per head and offset
+--     (tattnN.rel [heads][window]).
 -- Any tensor name this file does not know is refused at load.
+--
+-- The core's context (new_state): {crop = C, hist = H} as training's crops: the steps are cut into loss windows
+-- [w C, (w + 1) C), and a step of window w sees the steps from max(0, w C - H) (each window's context computed afresh
+-- from there; H steps before a window starts, a second context runs alongside). The model file gives C (dota-bc-bot:
+-- the "crop" meta, its data.LOSS; l4h: 300) and H (the layout's history). Without opts one context runs from the first
+-- step (the parity checks against a forward over one sequence).
 --
 -- frame (flat 1-based arrays; booleans as Lua booleans): x [16*NF] (unit k feature i at k*NF+i+1), m [16], g [NG],
 -- inv [9*F] or {} (no items), occ [9], ab [12*27], abkv [12] (each an array, maybe empty), abid [12], am [12],
 -- mi [16*8], mk [16*8], mf [16*24], hid [2], hrow [2] (arrays), utab (array of rows; utab[1] = unit type 0's row).
 -- The abilities: each hero's present encodings max-pooled through abmax.o / abmax.t into our hero's / their seen
--- hero's token; the slot pointer over our available slots. gadd (a marker tensor): the global pre-activation added to
--- every present unit token. The rune spot targets: target 17 .. 16 + NR, q . k(remb). no_self_seen: g[3] and our
--- token's x[13] read as 0.
+-- hero's token; the slot pointer over our available slots. The rune spot targets: target 17 .. 16 + NR,
+-- q . k(remb). no_self_seen (l4h): its g[3] (the 90-global layout's "seen by them" bit) and our token's x[13] read as 0.
+-- A tower token's unit-type row: tier 2+ when its base damage is above net.tower_t2 (dota-bc-bot: the file's
+-- "tower_t2", its KV set's split; l4h: 130, its training's).
 -- out: type [6], cell [64], target [16 + NR], chg (number or nil), slot [6], cast_unit [6*16] (slot j unit k at
--- j*16+k+1), cast_cell [6*64], has_cast; -1e9 = masked. st.carry: the core's output.
+-- j*16+k+1), cast_cell [6*64]; -1e9 = masked. st.carry: the core's output.
 -- The out table and its arrays are reused by the next step (copy what you keep).
 
 local M = {}
@@ -42,10 +48,11 @@ local NSLOT_AB, KA, KMOD = 6, 27, 8
 local NA = 2 * NSLOT_AB
 local NTOK = MAXU + 1
 local G90_UNREAD = {51, 52, 53, 55}  -- the 90-global layout's columns its model does not read (0-based; zeroed here)
-local exp, sqrt, cos, sin, floor = math.exp, math.sqrt, math.cos, math.sin, math.floor
+local exp, sqrt, cos, sin, floor, max = math.exp, math.sqrt, math.cos, math.sin, math.floor, math.max
 local S_SLOTS = 9                  -- item slots
 local LAYOUTS = {[49] = 90, [45] = 78}  -- unit columns -> globals
 local X_DMG = {[49] = 28, [45] = 26}  -- the base damage / 100 column (0-based)
+local L4H_TOWER_T2, L4H_CROP = 130, 300  -- the l4h model's tower tier split and training windows (its file has neither)
 
 local function zeros(n) local t = {} for i = 1, n do t[i] = 0 end return t end
 
@@ -165,7 +172,7 @@ local function relu_range(y, a, b) for i = a, b do if y[i] < 0 then y[i] = 0 end
 local KNOWN_LIN = {"tok1", "tok2", "glob", "pool", "type", "cell", "q", "k", "chg", "inv1", "inv2", "ab1", "ab2",
   "abmax.o", "abmax.t", "qs", "ks", "cs", "qu", "ku", "ccell", "mod.m1", "mod.m2", "hkv", "ukv"}
 local KNOWN_PLAIN = {"abemb", "mod.emb", "mod.kemb", "hemb", "remb", "tattn", "tln", "trope", "trms", "self_mask",
-  "type_logprior", "no_self_seen", "gadd", "policy_version"}
+  "type_logprior", "no_self_seen", "policy_version", "crop", "tower_t2"}
 local GDSQ_LIN = {"cin", "gx", "gc", "ff1", "ff2", "pkv", "po"}
 local TATTN_LIN = {"qkv", "o", "ff1", "ff2"}
 local function known_name(name)
@@ -185,12 +192,9 @@ local function known_name(name)
   return false
 end
 
-local function all_zero(v) for i = 1, #v do if v[i] ~= 0 then return false end end return true end
-
 function M.load(wt, opts)
   local t, W = wt.t, wt.W
   local q8 = opts and opts.int8
-  local q8skip = opts and opts.int8_skip or {}
   assert(W and W % HEADS == 0, "botnet: bad width")
   assert(wt.version == 3, "botnet: only version 3 weight files (the temporal attention core)")
   assert(LAYOUTS[wt.NF] == wt.NG and wt.layout, "botnet: not the 49 / 90 or the 45 / 78 whole-game layout (bn2lua.py)")
@@ -211,7 +215,7 @@ function M.load(wt, opts)
     nin = nin or #w / nout
     assert(#b == nout and #w == nin * nout, "botnet: " .. name .. " mis-sized")
     local r = {w = w, b = b, nin = nin, nout = nout, name = name}
-    if q8 and nin >= W and not q8skip[name] and not q8skip[(name:match("^[^.]+%.") or "")] then
+    if q8 and nin >= W then
       if not quantize(r, opts.int8_wide, opts.int8_wm) then r.p = nil; net_q8[#net_q8 + 1] = name .. ": lane bound exceeded, kept double" end
       net_q8[#net_q8 + 1] = string.format("%s %dx%d lane %d (%.4f of 2^25) x range %d", name, nin, nout, r.lane, r.lane / P25, r.xm or 0)
     end
@@ -226,8 +230,11 @@ function M.load(wt, opts)
   local NFm, NGm = wt.NF, wt.NG
   net.NF, net.NG = NFm, NGm
   net.glob, net.tok1, net.tok2, net.pool = L("glob", NGm, W), L("tok1", NFm, W), L("tok2", W, W), L("pool", 2 * W, W)
-  net.nss = t.no_self_seen ~= nil       -- our "seen by them" bit is no input
-  net.gadd = t.gadd ~= nil              -- the global pre-activation added to every unit token
+  net.nss = t.no_self_seen ~= nil       -- (l4h) our "seen by them" bit is no input
+  assert(not net.nss or NGm == 90, "botnet: no_self_seen outside the 90-global layout")
+  local dotabc = NFm == 45
+  net.tower_t2 = dotabc and T("tower_t2")[1] or L4H_TOWER_T2
+  net.crop = dotabc and T("crop")[1] or L4H_CROP
   net.remb = T("remb")                  -- the rune spot targets' keys
   net.NR = #net.remb / W
   net.type, net.cell, net.q, net.k = L("type", W, NTYPE), L("cell", W, NCELL), L("q", W, W), L("k", W, W)
@@ -246,22 +253,29 @@ function M.load(wt, opts)
   local c = T("tattn")
   net.TL, net.TH, net.TWIN = c[1], c[2], c[3]
   assert(W % net.TH == 0 and (W / net.TH) % 2 == 0, "botnet: the core's head width")
-  -- the core kind: rotary (dota-bc-bot) or offset-bias
+  -- the core kind by the layout: rotary (dota-bc-bot) or offset-bias (l4h)
   net.trope = t.trope and t.trope[1] or nil
   net.trms = t.trms ~= nil
-  if (net.trope ~= nil) ~= net.trms then error("botnet: trope and trms must come together (the rotary core)") end
+  if dotabc ~= (net.trope ~= nil and net.trms) or (not dotabc and (net.trope ~= nil or net.trms)) then
+    error("botnet: the 45-column layout has the rotary core (trope, trms), the 49-column one the offset-bias core")
+  end
   net.tl = {}
   for l = 0, net.TL - 1 do
     local p = "tattn" .. l .. "."
-    local P = {qkv = L(p .. "qkv", W, 3 * W), o = L(p .. "o", W, W), ff1 = L(p .. "ff1", W, 2 * W), ff2 = L(p .. "ff2", 2 * W, W),
-      ln1 = T(p .. "ln1"), ln2 = T(p .. "ln2"), rel = T(p .. "rel")}
-    assert(#P.rel == net.TH * net.TWIN, "botnet: " .. p .. "rel mis-sized")
-    if net.trope then
-      for _, k in ipairs(TATTN_LIN) do
-        if not all_zero(P[k].b) then error("botnet: " .. p .. k .. ".b is not zero, but the rotary core has no biases") end
+    local P = {ln1 = T(p .. "ln1"), ln2 = T(p .. "ln2")}
+    for _, k in ipairs(TATTN_LIN) do
+      local nin, nout = (k == "ff2" and 2 or 1) * W, (k == "qkv" and 3 or k == "ff1" and 2 or 1) * W
+      if dotabc then  -- no biases in the file (a zero one here: lin's form)
+        if t[p .. k .. ".b"] then error("botnet: " .. p .. k .. ".b: the rotary core has no biases (re-export the model)") end
+        t[p .. k .. ".b"] = zeros(nout)
       end
-      if not all_zero(P.rel) then error("botnet: " .. p .. "rel is not zero, but the rotary core has no offset bias") end
-      P.rel = nil
+      P[k] = L(p .. k, nin, nout)
+    end
+    if dotabc then
+      if t[p .. "rel"] then error("botnet: " .. p .. "rel: the rotary core has no offset tables (re-export the model)") end
+    else
+      P.rel = T(p .. "rel")
+      assert(#P.rel == net.TH * net.TWIN, "botnet: " .. p .. "rel mis-sized")
     end
     net.tl[l + 1] = P
   end
@@ -301,21 +315,22 @@ function M.load(wt, opts)
     csv = zeros(NSLOT_AB * W), cond = zeros(NSLOT_AB * W), qu = zeros(NSLOT_AB * W), m = {},
     gpre = zeros(W), mpo = zeros(W), mpt = zeros(W), mo = zeros(W), mt = zeros(W), x0 = zeros(NFm), rk = zeros(W)}
   net.out = {type = zeros(NTYPE), cell = zeros(NCELL), target = zeros(MAXU + net.NR),
-    slot = zeros(NSLOT_AB), cast_unit = zeros(NSLOT_AB * MAXU), cast_cell = zeros(NSLOT_AB * NCELL), has_cast = true}
+    slot = zeros(NSLOT_AB), cast_unit = zeros(NSLOT_AB * MAXU), cast_cell = zeros(NSLOT_AB * NCELL)}
   return net
 end
 
--- a game's state: the temporal core's key / value rings
+-- a context of the temporal core: its key / value rings (n: its steps so far)
 local function tcache(net)
   local c = {k = {}, v = {}, pres = {}, n = 0}
   for l = 1, net.TL do c.k[l] = zeros(net.TWIN * net.W); c.v[l] = zeros(net.TWIN * net.W) end
   for j = 1, net.TWIN do c.pres[j] = false end
   return c
 end
-function M.new_state(net, mode)
-  assert(mode == nil or mode == "sliding" or mode == "staggered", "botnet: mode sliding or staggered")
-  local st = {staggered = mode == "staggered", tn = 0, tctx = 0, carry = zeros(net.W), tc = {tcache(net)}}
-  if st.staggered then st.tc[2] = tcache(net) end
+-- a game's state: the contexts by their first step, the core's output (carry), the steps so far (tn)
+function M.new_state(net, opts)
+  local st = {tn = 0, tctx = 0, carry = zeros(net.W), ctx = {}, starts = {},
+              crop = opts and opts.crop or nil, hist = opts and opts.hist or 0}
+  assert(st.crop == nil or (st.crop >= 1 and st.hist >= 0), "botnet: new_state crop >= 1, hist >= 0")
   return st
 end
 
@@ -399,26 +414,32 @@ local function tattn_step(net, c, s, present, out)
   c.n = c.n + 1
 end
 
-local function tattn_core(net, st, s, present)
-  local TWIN = net.TWIN
-  if not st.staggered then
-    tattn_step(net, st.tc[1], s, present, st.carry)
-    st.tctx = st.tc[1].n < TWIN and st.tc[1].n or TWIN
+-- step t of the core: the contexts that step t's window and the later ones read (first steps max(0, v C - H) <= t,
+-- v from t's window w), each stepped on s; carry = window w's. Contexts no window reads any more are dropped.
+local function tattn_core(net, st, s, present, t)
+  local starts = st.starts
+  local n = 0
+  if st.crop == nil then
+    n = 1; starts[1] = 0
   else
-    local half = math.floor(TWIN / 2)
-    local A, Bc, tn = st.tc[1], st.tc[2], st.tn
-    if tn % TWIN == 0 then A.n = 0 end
-    if tn >= half and (tn - half) % TWIN == 0 then Bc.n = 0 end
-    tattn_step(net, A, s, present, st.carry)
-    if tn >= half then
-      local yb = net.buf.y2
-      tattn_step(net, Bc, s, present, yb)
-      if Bc.n > A.n then for i = 1, net.W do st.carry[i] = yb[i] end end
-      st.tctx = A.n > Bc.n and A.n or Bc.n
-    else
-      st.tctx = A.n
+    local C, H = st.crop, st.hist
+    local w = floor(t / C)
+    for v = w, floor((t + H) / C) do
+      local s0 = max(0, v * C - H)
+      if n == 0 or s0 ~= starts[n] then n = n + 1; starts[n] = s0 end
     end
   end
+  for i = #starts, n + 1, -1 do starts[i] = nil end
+  local ctx, keep = st.ctx, {}
+  for i = 1, n do
+    local s0 = starts[i]
+    local c = ctx[s0] or tcache(net)   -- (a new context at its first step; later only when a step was skipped)
+    keep[s0] = c
+    tattn_step(net, c, s, present, i == 1 and st.carry or net.buf.y2)
+  end
+  st.ctx = keep
+  local c = keep[starts[1]]
+  st.tctx = c.n < net.TWIN and c.n or net.TWIN
   st.tn = st.tn + 1
 end
 
@@ -475,7 +496,7 @@ local function gdsq(net, P, h, m, nt)
   end
 end
 
-function M.step(net, st, f)
+function M.step(net, st, f, t)
   local W, B, out = net.W, net.buf, net.out
   local nt = net.nt
   local h, m, tmp = B.h, B.m, B.tmp
@@ -489,7 +510,7 @@ function M.step(net, st, f)
   local NFm = net.NF
   local xdmg = X_DMG[NFm] + 1
   for i = 1, net.NG do g[i] = f.g[i] end
-  if net.nss then g[3] = 0 end  -- (our "seen by them" bit is no input)
+  if net.nss then g[3] = 0 end  -- (l4h: the 90-global layout's "seen by them" bit is no input)
   if net.NG == 90 then for _, k in ipairs(G90_UNREAD) do g[k + 1] = 0 end end
   lin(net.glob, g, 0, h, 0)
   if net.inv1 and f.inv and #f.inv > 0 then
@@ -504,8 +525,6 @@ function M.step(net, st, f)
       end
     end
   end
-  local gadd, gpre = net.gadd, B.gpre
-  if gadd then for i = 1, W do gpre[i] = h[i] end end  -- (the pre-activation, added to every present unit token)
   relu_range(h, 1, W)
   -- the ability rows' encodings ha [NA x W] (absent 0)
   local ha = B.ha
@@ -595,8 +614,8 @@ function M.step(net, st, f)
             for i = 1, W do h[ho + i] = h[ho + i] + hy[i] + he[eo + i] end
           end
         end
-        local ut  -- 1 tier-1 tower, 2 tier 2+ (base damage above 130), 3 melee, 4 ranged, 5 siege creep, 0 other
-        if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > 130 and 2 or 1
+        local ut  -- 1 tier-1 tower, 2 tier 2+ (base damage above net.tower_t2), 3 melee, 4 ranged, 5 siege creep, 0 other
+        if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > net.tower_t2 and 2 or 1
         elseif x[xo + 3] > 0.5 then ut = 3 elseif x[xo + 4] > 0.5 then ut = 4 elseif x[xo + 5] > 0.5 then ut = 5 else ut = 0 end
         local utab = f.utab
         if ut > 0 and utab and ut < #utab then
@@ -609,7 +628,6 @@ function M.step(net, st, f)
       -- ours; theirs into their hero's row seen this step (x[1], x[12])
       if x[xo + 1] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mo[i] end end
       if x[xo + 2] > 0.5 and x[xo + 13] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mt[i] end end
-      if gadd then for i = 1, W do h[ho + i] = h[ho + i] + gpre[i] end end
       relu_range(h, ho + 1, ho + W)
     end
   end
@@ -631,7 +649,7 @@ function M.step(net, st, f)
   if not any then for i = 1, W do pooled[W + i] = 0 end end
   lin(net.pool, pooled, 0, s, 0)
   relu_range(s, 1, W)
-  tattn_core(net, st, s, any)
+  tattn_core(net, st, s, any, t or st.tn)
   local carry = st.carry
   local c3 = P and P.clock()
   -- the heads

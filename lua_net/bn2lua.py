@@ -6,16 +6,19 @@ model.bin, meta tensors as float64). The header is "MAGIC VERSION W NF NG MAXU N
 
 Accepted layouts (anything else is refused):
   * version 3 (the temporal attention core), MAXU 16, NTYPE 6, NCELL 64;
-  * NF 49 / NG 90 (with the derived last-hitting columns 34 hits to kill, 35 landing time; the layout meta tensor
-    "layout" [4, world, history, no_time, glob_add, band(, bounty period)], the marker "gadd" present exactly when
-    glob_add is 1) or NF 45 / NG 78 (dota-bc-bot's; "layout" [5, world, history, band, bounty period]);
+  * NF 45 / NG 78, dota-bc-bot's: "layout" [5, world, history, band, bounty period], "crop" [the training crop's loss
+    steps], "tower_t2" [the tower tier split], the rotary core with explicit metadata ("tattn" [blocks, heads, band],
+    "trope", "trms"; no core biases, no offset tables: a file from before that format is refused);
+  * NF 49 / NG 90, the shipped l4h model's (with the derived last-hitting columns 34 hits to kill, 35 landing time;
+    "layout" [4, world, history, no_time, glob_add 0, band(, bounty period)]; the offset-bias core: biases and the
+    offset tables tattnN.rel);
   * the rune-spot target keys "remb" and the ability max-pool "abmax.*" present.
 
 The output is `return {W =, version =, NF =, NG =, layout = {..}, t = {["name"] = {v1, ..}, ..}}`: the layout meta
-moves out of the tensor table into `layout`, and the core's offset tables are cut to the layout's band (the core's
-window). Parameters are rounded to float32 and printed as the shortest decimal that reads back to that float32; the
-meta tensors are kept exact. Each tensor is its own function in the chunk (LuaJIT's per-function constant limits), in
-chunks of CHUNK values.
+moves out of the tensor table into `layout`, and the offset-bias core's offset tables are cut to the layout's band (the
+core's window). Parameters are rounded to float32 and printed as the shortest decimal that reads back to that float32;
+the meta tensors are kept exact. Each tensor is its own function in the chunk (LuaJIT's per-function constant limits),
+in chunks of CHUNK values.
 """
 import sys
 from pathlib import Path
@@ -26,7 +29,8 @@ MAXU, NTYPE, NCELL = 16, 6, 64
 # unit columns -> (globals, layout meta version, its lengths, name)
 LAYOUTS = {49: (90, 4, (6, 7), "49 / 90 (with the derived last-hitting columns)"), 45: (78, 5, (5,), "45 / 78 (dota-bc-bot)")}
 LAYOUT_TENSOR = "layout"
-META = {"tattn", "trope", "trms", "self_mask", "type_logprior", "policy_version", "no_self_seen", "gadd"}
+META = {"tattn", "trope", "trms", "self_mask", "type_logprior", "policy_version", "no_self_seen", "crop", "tower_t2"}
+CORE_LINEAR = ("qkv", "o", "ff1", "ff2")
 CHUNK = 32768
 
 
@@ -69,14 +73,24 @@ def read(path):
                 t[name] = h.view(np.float32).astype(np.float64)
     v = t.pop(LAYOUT_TENSOR, None)
     assert v is not None and v[0] == LAYOUTS[nf][1] and len(v) in LAYOUTS[nf][2], f"{path}: layout meta {v}"
-    assert (v[0] == 4 and v[4] == 1) == ("gadd" in t), f"{path}: layout {v} but gadd {'gadd' in t}"
+    assert v[0] != 4 or v[4] == 0, f"{path}: layout {v}: glob_add 1 (no model uses it; not supported)"
     assert "remb" in t and len(t["remb"]) == 2 * W and "abmax.o.w" in t, f"{path}: no rune-spot keys / ability max-pool"
     assert "tattn" in t, f"{path}: no temporal attention core"
     band = int(v[5] if v[0] == 4 else v[3])
     L, H, T = (int(x) for x in t["tattn"])
-    if T != band:  # the offset tables cut to the band
-        assert T > band, f"{path}: core offset tables of {T} under the band {band}"
+    if v[0] == 5:  # dota-bc-bot: the rotary core, its explicit metadata
+        old = sorted(k for k in t if k.startswith("tattn") and (k.endswith(".rel") or k.endswith(".b")))
+        assert not old, (f"{path}: core offset tables / biases ({old[:2]}): a dota-bc-bot file from before the core's "
+                         "explicit metadata; export it again")
+        assert "trope" in t and "trms" in t and T == band, f"{path}: core meta {t['tattn']}, band {band}, rotary markers"
+        for k in ("crop", "tower_t2"):
+            assert k in t and len(t[k]) == 1, f"{path}: no {k} meta"
+        assert "no_self_seen" not in t and "self_mask" not in t, f"{path}: 49-column markers in a 45-column file"
+    else:  # l4h: the offset-bias core, its tables cut to the band
+        assert "trope" not in t and "trms" not in t, f"{path}: a rotary core in a 49-column file"
+        assert T >= band, f"{path}: core offset tables of {T} under the band {band}"
         for l in range(L):
+            assert all(f"tattn{l}.{k}.b" in t for k in CORE_LINEAR), f"{path}: tattn{l} without its biases"
             t[f"tattn{l}.rel"] = t[f"tattn{l}.rel"].reshape(H, T)[:, :band].ravel()
         t["tattn"] = np.array([L, H, band], np.float64)
     return version, W, nf, ng, [float(x) for x in v], t

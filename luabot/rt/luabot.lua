@@ -5,17 +5,23 @@
 --
 -- Globals read at load: LUABOT_CFG (the options below, set by bots/bot_generic.lua). The model is the pair
 -- worker_runtime/<stem>_net.lua + <stem>_tab.lua (lua_net/build_model.py), stem = CFG.luabot_stem.
--- The model's layout comes from its file (botnet.lua): 49 unit columns (with the derived last-hitting columns 34 hits to
--- kill and 35 landing time) and 90 globals (the shipped l4h model), or dota-bc-bot's 45 / 78. Both are whole-game layouts: steps from the horn (step =
--- DotaTime / 0.1, nothing before 0), history 0 (the net's state cleared every RESET_STEPS steps, as training's
--- 300-step windows), the lane or world frame, time of day, the two power rune spots' records, vitals, their hero listed
--- beyond the rows' query, their hero's memory row within THEM_R, the clock / rune globals, the two rune spot targets and
--- their pickup, our "seen by them" bit not an input.
--- Options (CFG keys): bot_net_argmax, gate/type/cell_sample, legal, seed, towers, commit_swing, temp, items;
--- luabot_int8 (+ luabot_q8wide, luabot_q8wm), luabot_rune_move; drill_pull_at / drill_pull_attack (the first acting time; both > 0 to play).
+-- The model's layout comes from its file (botnet.lua): dota-bc-bot's 45 unit columns / 78 globals, or the shipped l4h
+-- model's 49 / 90 (with the derived last-hitting columns 34 hits to kill and 35 landing time). Both are whole-game
+-- layouts: steps from the horn (step = DotaTime / 0.1, nothing before 0), the core's context as training's crops (the
+-- model's crop length and history, botnet.new_state), the lane or world frame, time of day, the two power rune spots'
+-- records, vitals, their hero listed beyond the rows' query, their hero's memory row within THEM_R, the clock / rune
+-- globals, the two rune spot targets and their pickup (a move onto the spot: the addon's order filter makes it a
+-- pickup), our "seen by them" bit not an input.
+-- The game values the inputs need (tower stats, the backdoor rule, the clock's periods, the KV attack point and
+-- projectile speed of heroes and creeps, creep base armor) come from the model's KV set (<stem>_tab.lua T.game:
+-- dota-bc-bot's model_game.json) and the rune spots from its map (T.map), as the replay builder takes them.
+-- Options (CFG keys): luabot_stem, bot_net_temp, bot_net_seed, bot_net_type_sample (sample the action type and the
+-- cast slot), luabot_int8 (the int8 forward). The rest is fixed: the act gate and the move cell sampled (the cell at
+-- temperature 1), the target, the cast unit and cell greedy, own heroes and towers no attack target, an attack swing in
+-- its attack point kept, the item head when the model has one.
 local RT = "worker_runtime/"
 local CFG = LUABOT_CFG or {}
-local STEM = CFG.luabot_stem or "model"
+local STEM = assert(CFG.luabot_stem, "luabot: no luabot_stem (the model)")
 
 local function load_mod(name, global)
   local m = dofile(RT .. name)
@@ -27,11 +33,11 @@ local botnet = load_mod("botnet")
 local RNG = load_mod("rng")
 local TAB = load_mod(STEM .. "_tab")
 local NETW = load_mod(STEM .. "_net")
--- CONFIG.luabot_int8 1: the int8 forward plays (botnet.lua lin8)
--- (luabot_q8wide 1: int8 weights, the input vector at the widest integer range the 2^25 lane bound allows, not int8)
-local Q8W = (tonumber(CFG.luabot_q8wide) or 0) >= 1
-local Q8WM = tonumber(CFG.luabot_q8wm) or 127  -- (the weights' integer range: 127 int8; e.g. 511 10-bit, the input then narrower)
-local NET = botnet.load(NETW, {int8 = (tonumber(CFG.luabot_int8) or 0) >= 1, int8_wide = Q8W, int8_wm = Q8WM})
+-- CONFIG.luabot_int8 1: the int8 forward plays (botnet.lua lin8: the weights at a 10-bit range (511), the input vector
+-- at the widest integer range the 2^25 lane bound allows)
+local NET = botnet.load(NETW, {int8 = (tonumber(CFG.luabot_int8) or 0) >= 1, int8_wide = true, int8_wm = 511})
+local GAME, MAP = TAB.game, TAB.map
+assert(GAME and MAP, "luabot: " .. STEM .. "_tab.lua has no game values or map (build it again: lua_net/build_model.py)")
 
 local floor, sqrt, exp, log, cos, sin, atan2, abs, max, min = math.floor, math.sqrt, math.exp, math.log, math.cos, math.sin, math.atan2, math.abs, math.max, math.min
 local PI = math.pi
@@ -58,8 +64,7 @@ local G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE
 if G90 then G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 1, 7, 16, 17, 54, 56, 57, 63, 64
 else G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 10, 11, 43, 44, 45, 51, 52 end
 local G_RSPOT = 13
-local RUNE, RUNE_ENT, NSPOT, RESET_STEPS, THEM_R = 6, -20, 2, 300, 1600
-local SPOT_X, SPOT_Y, SPOT_Z = {-1640, 1180}, {1112, -1216}, {41, 57}
+local RUNE, RUNE_ENT, NSPOT, THEM_R = 6, -20, 2, 1600
 local RUNE_LOC = {"RUNE_POWERUP_1", "RUNE_POWERUP_2"}
 local function runeEnt(e) return type(e) == "number" and e >= RUNE_ENT and e < RUNE_ENT + NSPOT end
 local NSLOT, KA, KMOD = 6, 27, 8
@@ -69,15 +74,24 @@ local STEP_DT = 0.1
 local NOOP, MOVE, ATTACK, HOLD, CAST, STOP = 0, 1, 2, 3, 4, 5
 local LAGE_CAP, INC_STEPS, SHOT_STEPS = 3.0, 10, 20
 local TOWER = 5
-local TOWER_STATS = {{hp = 1800, dmg = 90, spa = 818, apt = 600, pspeed = 750, rng = 700, armor = 120},
-                     {hp = 2500, dmg = 172, spa = 818, apt = 600, pspeed = 750, rng = 700, armor = 160}}
-local BACKDOOR_R, BACKDOOR_T = 900, 15
+local SEED_WORD = 10  -- the draw stream's first seed word (kept from the earlier first-acting-time word, 0.01 s in ms: same draws)
+-- the game values (the model's KV set): towers by tier, the backdoor rule, the clock's periods, the creeps' attack
+local TOWER_STATS = {}
+for tier = 1, 2 do
+  local k = GAME.towers[tostring(tier)]
+  TOWER_STATS[tier] = {hp = k.hp, dmg = k.dmg, spa = k.spa, apt = k.apt, pspeed = k.proj, rng = k.rng, armor = k.armor}
+end
+local BACKDOOR_R, BACKDOOR_T = GAME.backdoor.radius, GAME.backdoor.activation_time
+local WAVE_P, POWER_P = GAME.clock.wave, GAME.clock.power
+local CREEP_KV = {[2] = GAME.creeps.melee, [3] = GAME.creeps.ranged, [4] = GAME.creeps.siege}  -- by row kind
+-- the power rune spots (RUNE_POWERUP_1, _2: the map's spawners, rounded as the replay builder's rune rows)
+local SPOT_X, SPOT_Y, SPOT_Z = {}, {}, {}
+for k = 1, NSPOT do SPOT_X[k], SPOT_Y[k], SPOT_Z[k] = MAP.runes[k][1], MAP.runes[k][2], MAP.runes[k][3] end
 local S_SLOTS, MAIN_SLOTS, ND = 9, 6, 5
 local ME, THEM = -1, -2              -- the heroes' ent; other units: their handle (a table)
 local UNSEEN = {}                    -- a projectile's caster we do not see
 
 local function cfgnum(k, d) local v = tonumber(CFG[k]); if v == nil then return d end return v end
-local function cfgtext(k) local v = CFG[k]; if v == nil then return "" end return tostring(v) end
 
 -- std::round (half away from zero)
 local function round(x)
@@ -86,23 +100,30 @@ local function round(x)
   local r = floor(y); if y - r >= 0.5 then r = r + 1 end
   return -r
 end
--- a double to float32, round to nearest even (normal range: map coordinates)
-local frexp, ldexp = math.frexp, math.ldexp
-local function fround(x)
-  if x == 0 or x ~= x or x == math.huge or x == -math.huge then return x end
-  local m, e = frexp(x)
-  local s = m * 16777216
-  local r = floor(s)
-  local d = s - r
-  if d > 0.5 or (d == 0.5 and r % 2 == 1) then r = r + 1 end
-  return ldexp(r, e - 24)
-end
+local fround = botnet.fround  -- a double to float32, round to nearest even
 local function trunc(x) if x >= 0 then return floor(x) end return -floor(-x) end  -- string.format("%d", x)
 local function f3(x) return tonumber(fmt("%.3f", x)) end                           -- string.format("%.3f", x) read back
 local function hypot(a, b) return sqrt(a * a + b * b) end
 local function clamp(v, a, b) if v < a then return a elseif v > b then return b end return v end
+local function b01(x) return x and 1 or 0 end
+local function pc(o, name, ...)  -- a method through pcall, nil on an error
+  if o == nil then return nil end
+  local fn = o[name]
+  if fn == nil then return nil end
+  local ok, v = pcall(fn, o, ...)
+  if not ok then return nil end
+  return v
+end
+local function pg(name, ...)  -- a global function through pcall
+  local fn = _G[name]
+  if fn == nil then return nil end
+  local ok, v = pcall(fn, ...)
+  if not ok then return nil end
+  return v
+end
+local function nz(x) return type(x) == "number" and x or 0 end
 
--- the ground height: the nearest cell of the model's ground grid (build_model.py --ground: origin, step, cells, rows
+-- the ground height: the nearest cell of the model's ground grid (build_model.py, the map's or --ground: origin, step, cells, rows
 -- [gy][gx]), clamped at the edges
 local GROUND = TAB.ground
 local function ground(x, y)
@@ -145,49 +166,43 @@ end
 -- ---------------------------------------------------------------- state
 local S = nil
 local W = NET.W
-local function init(bot, now, pull_at)
+local function init(bot)
   S = {}
-  S.at, S.t0, S.last_step = pull_at, now, -1
-  S.argmax = cfgnum("bot_net_argmax", 1) > 0
+  S.last_step = -1
   local team = bot:GetTeam()
   S.team = team
-  S.rng = RNG.mt32({floor(pull_at * 1000), team, cfgnum("bot_net_seed", 0), 0})
+  S.rng = RNG.mt32({SEED_WORD, team, cfgnum("bot_net_seed", 0), 0})
   S.item_rng = RNG.mt64(cfgnum("bot_net_seed", 0) * 1000003 + team + 77)
-  S.st = botnet.new_state(NET, "sliding")
-  S.items = cfgtext("bot_net_items") ~= "" and TAB.items or nil
+  -- the core's context as training's crops: the model's crop length, its history steps (the layout meta)
+  S.st = botnet.new_state(NET, {crop = NET.crop, hist = LAYOUT[3]})
+  S.items = TAB.items
   S.inv_body = NET.inv1 ~= nil and S.items ~= nil
-  S.self_mask = NET.t.self_mask
-  if NET.nss then  -- no_self_seen: our token's 12 by the self mask
-    local sm = {}
-    for j = 1, NF do sm[j] = (S.self_mask and #S.self_mask == NF) and S.self_mask[j] or 1.0 end
-    sm[13] = 0
-    S.self_mask = sm
-  end
-  S.commit_swing = cfgnum("bot_net_commit_swing", 0) >= 1
-  S.commit_release = cfgnum("bot_net_commit_swing", 0) >= 2
-  S.legal = cfgnum("bot_net_legal", 0) >= 1
-  S.gate_sample = cfgnum("bot_net_gate_sample", 0) >= 1
+  S.self_mask = NET.t.self_mask  -- (l4h: its training's mask on our token's columns)
   S.type_sample = cfgnum("bot_net_type_sample", 0) >= 1
-  S.cell_sample = cfgnum("bot_net_cell_sample", 0) >= 1
   S.temp = cfgnum("bot_net_temp", 0.7)
-  S.towers = cfgnum("bot_net_towers", 0) >= 1
-  S.win = nil
   S.last_type, S.last_ent, S.last_cell, S.last_change = -1, -1, -1, -1
   S.last_px, S.last_py = 0, 0
   S.prev, S.pairs, S.launches, S.bdp = {}, {}, {}, {}
-  S.prev_swing, S.swing_t, S.swing_lat = false, -1, 0
+  S.prev_swing, S.swing_t = false, -1
   S.hrow = {{0, {}}, {0, {}}}
   S.ab_name, S.ab_bits, S.ab_ok = {}, {}, {}
   S.item_busy_until, S.item_busy, S.item_busy_charges = -1, nil, 0
   frame_init(bot)
-  -- steps from the horn; the world axes or the lane frame
-  S.world, S.hist = LAYOUT[2] > 0.5, LAYOUT[3]
+  -- the world axes or the lane frame; the bounty countdown's period (l4h: 180 when its meta has none)
+  S.world = LAYOUT[2] > 0.5
   if G90 then S.no_time, S.bounty = LAYOUT[4] > 0.5, #LAYOUT > 6 and LAYOUT[7] or 180
-  else S.no_time, S.bounty = false, LAYOUT[5] end
-  assert(S.hist == 0, "luabot: only history 0 models (the state cleared every RESET_STEPS steps)")
+  else
+    S.no_time, S.bounty = false, LAYOUT[5]
+    assert(S.bounty == GAME.clock.bounty, "luabot: the layout's bounty period is not its KV set's clock")
+  end
   S.rad = team == TEAM_RADIANT
   if S.world then FR.dx, FR.dy, FR.lx, FR.ly, FR.ox, FR.oy = 1, 0, 0, 1, 0, 0 end
-  S.t0 = 0
+  -- their hero's name (its KV rows, attack values) before we see it: the opposing player's pick
+  S.them_name = nil
+  for _, pid in ipairs(pg("GetTeamPlayers", pg("GetOpposingTeam")) or {}) do
+    local n = pg("GetSelectedHeroName", pid)
+    if type(n) == "string" and n ~= "" then S.them_name = n break end
+  end
   S.mem_on, S.mem, S.mem_step = false, nil, 0
   S.mem_mi, S.mem_mk, S.mem_mf = {}, {}, {}
   for i = 1, KMOD do S.mem_mi[i] = 0; S.mem_mk[i] = 0 end
@@ -231,6 +246,15 @@ local function projOf(u, r)
   end
   r.proj = out
 end
+-- a hero's KV attack point (ms) and projectile speed (0 for a melee hero), as the replay builder's (its KV set's
+-- values, not the live ones: e.g. a melee hero in a ranged form keeps 0)
+local function heroAttack(unit_name)
+  local key = unit_name
+  if key:sub(1, 14) == "npc_dota_hero_" then key = key:sub(15) end
+  local e = GAME.heroes[key]
+  assert(e, "luabot: no game values for hero " .. unit_name .. " (the model's KV set)")
+  return e[1], e[2]
+end
 local function facing(r)
   local u = r.unit
   local a = u:GetFacing() * PI / 180
@@ -240,10 +264,10 @@ local function facing(r)
   r.eid = ukey(u)
   r.dmg = round(u:GetAttackDamage())
   r.spa = round(1000 * u:GetSecondsPerAttack())
-  r.apt = round(1000 * u:GetAttackPoint())
   r.rng = u:GetAttackRange()
-  r.pspeed = r.rng < 300 and 0 or u:GetAttackProjectileSpeed()
-  r.armor = r.kind == 2 and 20 or 0
+  -- attack point, projectile speed, armor x 10: the KV set's (a hero's armor 0: the builder writes none)
+  if r.kind <= 1 then r.apt, r.pspeed = heroAttack(u:GetUnitName()); r.armor = 0
+  else local c = CREEP_KV[r.kind]; r.apt, r.pspeed, r.armor = c.apt, c.proj, c.armor end
   r.act = u:GetAnimActivity()
   r.lat = u:GetLastAttackTime()
   projOf(u, r)
@@ -256,6 +280,19 @@ local function newrow(u, ent, kind, side, loc, z, hp, health, seen)
           vit = nil, fog = 0, level = -1, rk = -1, rst = 0, rty = -1, rsn = 0}  -- (vitals, memory, rune records)
 end
 local function isCreep(r) return r.kind >= 2 and r.kind <= 4 end
+-- the lane creeps' world places of one side (UNIT_LIST_ALLIED_CREEPS / _ENEMY_CREEPS; no neutral: a lane creep's
+-- name has goodguys / badguys), all of them, not only the rows' (the backdoor rule counts every creep near a tower)
+local function laneCreepsAt(list)
+  local out = {}
+  for _, u in ipairs(GetUnitList(list) or {}) do
+    local n = pc(u, "GetUnitName") or ""
+    if pc(u, "IsAlive") and (n:find("goodguys", 1, true) or n:find("badguys", 1, true)) then
+      local at = pc(u, "GetLocation")
+      if at then out[#out + 1] = at end
+    end
+  end
+  return out
+end
 
 local function rows(bot)
   local out = {}
@@ -266,7 +303,7 @@ local function rows(bot)
   me.mana = bot:GetMana()
   out[1] = facing(me)
   for _, h in ipairs(bot:GetNearbyHeroes(1800, true, BOT_MODE_NONE) or {}) do
-    if h and h:IsAlive() and h:CanBeSeen() then  -- (no unseen hero row)
+    if h and h:IsAlive() and h:CanBeSeen() and not h:IsIllusion() then  -- (no unseen hero row; no illusion, as the replay's)
       local l = h:GetLocation()
       out[#out + 1] = facing(newrow(h, THEM, 1, 1, l, round(l.z), hpOf(h), 0, h:CanBeSeen()))
       break
@@ -281,24 +318,22 @@ local function rows(bot)
       end
     end
   end
-  if S.towers then
-    for _, tm in ipairs({team, enemy}) do
-      for tier = 1, 2 do
-        local t = GetTower(tm, tier == 1 and TOWER_MID_1 or TOWER_MID_2)
-        if t and t:IsAlive() then
-          local key = "T" .. tm .. ":" .. tier
-          TKEY[t] = key
-          local k = TOWER_STATS[tier]
-          local at = t:GetLocation()
-          local hv = t:CanBeSeen() and t:GetHealth() or -1  -- (an unseen one's not asked)
-          local vis = hv >= 0
-          local r = newrow(t, key, TOWER, tm == team and 0 or 1, at, round(ground(at.x, at.y)), vis and round(255.0 * hv / k.hp) or 0,
-                           vis and hv or 0, vis)
-          r.eid, r.tier = key, tier
-          r.dmg, r.spa, r.apt, r.pspeed, r.rng, r.armor = k.dmg, k.spa, k.apt, k.pspeed, k.rng, k.armor
-          projOf(t, r)
-          out[#out + 1] = r
-        end
+  for _, tm in ipairs({team, enemy}) do
+    for tier = 1, 2 do
+      local t = GetTower(tm, tier == 1 and TOWER_MID_1 or TOWER_MID_2)
+      if t and t:IsAlive() then
+        local key = "T" .. tm .. ":" .. tier
+        TKEY[t] = key
+        local k = TOWER_STATS[tier]
+        local at = t:GetLocation()
+        local hv = t:CanBeSeen() and t:GetHealth() or -1  -- (an unseen one's not asked)
+        local vis = hv >= 0
+        local r = newrow(t, key, TOWER, tm == team and 0 or 1, at, round(ground(at.x, at.y)), vis and round(255.0 * hv / k.hp) or 0,
+                         vis and hv or 0, vis)
+        r.eid, r.tier, r.wx, r.wy = key, tier, at.x, at.y
+        r.dmg, r.spa, r.apt, r.pspeed, r.rng, r.armor = k.dmg, k.spa, k.apt, k.pspeed, k.rng, k.armor
+        projOf(t, r)
+        out[#out + 1] = r
       end
     end
   end
@@ -308,22 +343,6 @@ end
 
 -- ---------------------------------------------------------------- the whole-game rows
 -- Values rounded as the training data's (f3 / f5 / f6: "%.3f" / "%.5f" / "%.6f" read back).
-local function pc(o, name, ...)  -- a method through pcall, nil on an error
-  if o == nil then return nil end
-  local fn = o[name]
-  if fn == nil then return nil end
-  local ok, v = pcall(fn, o, ...)
-  if not ok then return nil end
-  return v
-end
-local function pg(name, ...)  -- a global function through pcall
-  local fn = _G[name]
-  if fn == nil then return nil end
-  local ok, v = pcall(fn, ...)
-  if not ok then return nil end
-  return v
-end
-local function nz(x) return type(x) == "number" and x or 0 end
 local function f5(x) return tonumber(fmt("%.5f", x)) end
 local function f6(x) return tonumber(fmt("%.6f", x)) end
 local RTYPES = {"RUNE_DOUBLEDAMAGE", "RUNE_HASTE", "RUNE_ILLUSION", "RUNE_INVISIBILITY", "RUNE_REGENERATION", "RUNE_BOUNTY", "RUNE_ARCANE",
@@ -365,6 +384,7 @@ local function wholeRows(bot, R, step)
   for _, h in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES) or {}) do
     local p = pc(h, "GetLocation")
     if p and pc(h, "IsHero") and not pc(h, "IsIllusion") then
+      S.them_name = pc(h, "GetUnitName") or S.them_name
       hv = {pc(h, "IsAlive") and 1 or 0, pc(h, "CanBeSeen") and 1 or 0, f3(p.x), f3(p.y), f3(p.z), f3(nz(pc(h, "GetFacing"))),
             f3(nz(pc(h, "GetHealth"))), f3(nz(pc(h, "GetMaxHealth"))), f3(nz(pc(h, "GetMana"))), f3(nz(pc(h, "GetMaxMana"))),
             f5(nz(pc(h, "GetHealthRegen"))), f5(nz(pc(h, "GetManaRegen"))), f3(nz(pc(h, "GetLevel"))), f3(nz(pc(h, "GetAttackDamage"))),
@@ -399,8 +419,8 @@ local function wholeRows(bot, R, step)
     local wx, wy = cos(a), sin(a)
     r.fx = round(100 * (wx * FR.dx + wy * FR.dy)) / 100
     r.fy = round(100 * (wx * FR.lx + wy * FR.ly)) / 100
-    r.dmg, r.spa, r.apt = round(H[14]), round(1000 * H[15]), round(1000 * H[16])
-    r.rng = H[18]; r.pspeed = r.rng < 300 and 0 or H[17]
+    r.dmg, r.spa, r.rng = round(H[14]), round(1000 * H[15]), H[18]
+    r.apt, r.pspeed = heroAttack(S.them_name)
     r.vit = vitOf(H[7], H[8], H[9], H[10], H[11], H[12])
     r.level = trunc(H[13])
     R[#R + 1] = r
@@ -429,16 +449,13 @@ local function wholeRows(bot, R, step)
     R[#R + 1] = r
   end
 end
--- rune_pick(k): Action_PickUpRune at spot k (issued when the spot's location constant exists).
--- CONFIG.luabot_rune_move 1 (the Workshop addon): a move to the spot's exact place instead, which the addon's server
--- order filter turns into a pickup of the rune there (bot_runtime.lua runePickup). The stock Action_PickUpRune on a
--- power spot is a silent no-op in a custom game (the engine's power-rune handle is never set there).
-local RUNE_MOVE = cfgnum("luabot_rune_move", 0) >= 1
+-- rune_pick(k): a move to spot k's exact place (issued when the spot's location constant exists), which the addon's
+-- server order filter turns into a pickup of the rune there (bot_runtime.lua runePickup). The stock
+-- Action_PickUpRune on a power spot is a silent no-op in a custom game (the engine's power-rune handle is never set).
 local function rune_pick(bot, k)
   local loc = _G[RUNE_LOC[k + 1]]
   if loc == nil then return false end
-  if RUNE_MOVE then bot:Action_MoveToLocation(Vector(SPOT_X[k + 1], SPOT_Y[k + 1], SPOT_Z[k + 1]))
-  else bot:Action_PickUpRune(loc) end
+  bot:Action_MoveToLocation(Vector(SPOT_X[k + 1], SPOT_Y[k + 1], SPOT_Z[k + 1]))
   print("LUABOT_RUNE", nz(pg("DotaTime")), S.team, k, rstat(pg("GetRuneStatus", loc)))
   return true
 end
@@ -511,7 +528,7 @@ local function tokens(R, step, at_order, at)
   local g = f.g
   g[G_HP + 1] = me.hp / 255.0
   if G90 then g[4] = 1.0 end
-  local la_tgt = nil
+  local la_tgt, bd_creeps = nil, {}
   if at_order and S.last_type >= 0 then
     g[G_LAST + S.last_type + 1] = 1.0
     if S.last_type == MOVE and S.last_cell >= 0 then
@@ -530,10 +547,10 @@ local function tokens(R, step, at_order, at)
       local nx = day and 0.75 or (tod < 0.25 and 0.25 or 1.25)
       local B = S.bounty
       g[G_TIME + 1] = fround(tg / 600)
-      g[G_TIME + 2] = fround(math.fmod(tg, 30) / 30)
+      g[G_TIME + 2] = fround(math.fmod(tg, WAVE_P) / WAVE_P)
       g[G_TIME + 3] = day and 1.0 or 0.0
       g[G_TIME + 4] = fround(nx - tod) * 2
-      g[G_TIME + 5] = fround(fround(120 - math.fmod(tg, 120)) / 120)
+      g[G_TIME + 5] = fround(fround(POWER_P - math.fmod(tg, POWER_P)) / POWER_P)
       g[G_TIME + 6] = fround(fround(B - math.fmod(tg, B)) / B)
     end
     g[G_ALIVE + 1] = S.alive and 1.0 or 0.0
@@ -600,12 +617,13 @@ local function tokens(R, step, at_order, at)
     x[xo + D + 29] = r.dmg / 100; x[xo + D + 30] = r.spa / 2000; x[xo + D + 31] = r.apt / 1000
     x[xo + D + 32] = r.pspeed / 1000; x[xo + D + 33] = r.rng / 1000; x[xo + D + 34] = r.armor / 100
     if r.kind <= 1 and (r.seen or k == 0 or r.fog > 0) then x[xo + X_HLVL + 1] = (r.level >= 0 and r.level or r.unit:GetLevel()) / 30.0 end
-    if r.kind == TOWER and r.tier >= 2 then
+    if r.kind == TOWER and r.tier >= 2 then  -- backdoor: off while a lane creep of the other side is near, on BACKDOOR_T s later
       local b = S.bdp[r.ent]
       if not b then b = {true, -1e9}; S.bdp[r.ent] = b end
       local near = false
-      for _, c in ipairs(R) do
-        if isCreep(c) and c.side ~= r.side and hypot(c.x - r.x, c.y - r.y) <= BACKDOOR_R then near = true; break end
+      bd_creeps[r.side] = bd_creeps[r.side] or laneCreepsAt(r.side == 0 and UNIT_LIST_ENEMY_CREEPS or UNIT_LIST_ALLIED_CREEPS)
+      for _, c in ipairs(bd_creeps[r.side]) do
+        if hypot(c.x - r.wx, c.y - r.wy) <= BACKDOOR_R then near = true; break end
       end
       if near then b[1], b[2] = false, gt
       elseif not b[1] and gt - b[2] >= BACKDOOR_T then b[1] = true end
@@ -675,35 +693,24 @@ local function invFeatures(bot, f)
 end
 
 -- ---------------------------------------------------------------- ability / modifier / static KV inputs (abilFeatures)
-local function call(o, name, ...)
-  if o == nil then return nil end
-  local fn = o[name]
-  if fn == nil then return nil end
-  local ok, v = pcall(fn, o, ...)
-  if not ok then return nil end
-  return v
-end
-local function b01(x) return x and 1 or 0 end
-local function n0(x) return type(x) == "number" and x or 0 end
 local KV = TAB.kv  -- the model's companion tables (build_model.py): abilities, modifiers, kinds, KV rows
-local at_x, at_y, done = {}, {}, {}
-local ms = {}
+local ms, mseen = {}, {}
 
 local function abil_rows(f, who, h)
   for sl = 0, 5 do
-    local a = call(h, "GetAbilityInSlot", sl)
-    local name = a and call(a, "GetName")
+    local a = pc(h, "GetAbilityInSlot", sl)
+    local name = a and pc(a, "GetName")
     if name and name ~= "generic_hidden" and not name:find("^special_bonus") then
-      local lvl = trunc(n0(call(a, "GetLevel")))
-      local ph = b01(call(a, "IsInAbilityPhase"))
-      local cd = who == 0 and f3(n0(call(a, "GetCooldownTimeRemaining"))) or -1
-      local mc = trunc(n0(call(a, "GetManaCost")))
-      local ok = b01(call(a, "IsFullyCastable"))
-      local ch = trunc(n0(call(a, "GetCurrentCharges")))
-      local hd = b01(call(a, "IsHidden"))
-      local ac = b01(call(a, "IsActivated"))
-      local _tg = b01(call(a, "GetToggleState"))
-      local au = b01(call(a, "GetAutoCastState"))
+      local lvl = trunc(nz(pc(a, "GetLevel")))
+      local ph = b01(pc(a, "IsInAbilityPhase"))
+      local cd = who == 0 and f3(nz(pc(a, "GetCooldownTimeRemaining"))) or -1
+      local mc = trunc(nz(pc(a, "GetManaCost")))
+      local ch = trunc(nz(pc(a, "GetCurrentCharges")))
+      local hd = b01(pc(a, "IsHidden"))
+      local ac = b01(pc(a, "IsActivated"))
+      local au = b01(pc(a, "GetAutoCastState"))
+      -- the castable input as training's (dota-parse): learnt, activated, off cooldown, the mana there (our rows only)
+      local ok = b01(who == 0 and lvl > 0 and ac == 1 and cd <= 0 and nz(pc(h, "GetMana")) >= mc)
       local t = who * NSLOT + sl
       local e = KV.ab[name]
       local id = e and e[1] or 0
@@ -725,40 +732,33 @@ local function abil_rows(f, who, h)
       f.abkv[t + 1] = KV.abkv[id * 100 + lv]
       if who == 0 then
         S.ab_name[sl] = name; S.ab_bits[sl] = bits
-        S.ab_ok[sl] = ok ~= 0 and lvl > 0 and hd == 0 and floor(bits / 128) % 2 == 0
+        -- the cast mask: the game's own castable (silence, ...), as the input cannot know
+        S.ab_ok[sl] = pc(a, "IsFullyCastable") == true and lvl > 0 and hd == 0 and floor(bits / 128) % 2 == 0
       end
     end
   end
 end
 
-local function mod_rows(f, u)
-  local l = call(u, "GetModifierList")
+-- slot best's modifiers (its unit u): one entry per kept name, as training's (a name listed twice: the instance
+-- GetModifierByName gives)
+local function mod_rows(f, best, u)
+  local l = pc(u, "GetModifierList")
   if type(l) ~= "table" or #l == 0 then return end
-  local p = call(u, "GetLocation")
-  if p == nil then return end
-  local x, y = f3(p.x), f3(p.y)
-  local best, bd = -1, 1.0
-  for j = 0, MAXU - 1 do
-    if not done[j] then
-      local d = hypot(at_x[j] - x, at_y[j] - y)
-      if d < bd then bd = d; best = j end
-    end
-  end
   local nm = 0
+  for k in pairs(mseen) do mseen[k] = nil end
   for _, name in ipairs(l) do
-    local i = call(u, "GetModifierByName", name)
-    local r = call(u, "GetModifierRemainingDuration", i)
+    local id = not mseen[name] and KV.mod[name]
+    mseen[name] = true
+    local i = id and pc(u, "GetModifierByName", name)
+    local r = pc(u, "GetModifierRemainingDuration", i)
     local rem = f3(type(r) == "number" and r or -1)
-    local st = trunc(n0(call(u, "GetModifierStackCount", i)))
-    local id = KV.mod[name]
-    if best >= 0 and id then
+    local st = trunc(nz(pc(u, "GetModifierStackCount", i)))
+    if id and type(i) == "number" and i >= 0 then
       nm = nm + 1
       local e = ms[nm]; if not e then e = {}; ms[nm] = e end
       e[1], e[2], e[3] = id, rem < 0 and -1.0 or round(rem * 10), st
     end
   end
-  if best < 0 then return end
-  done[best] = true
   for i = nm + 1, #ms do ms[i] = nil end
   table.sort(ms, function(a, b)
     if a[1] ~= b[1] then return a[1] < b[1] end
@@ -781,10 +781,12 @@ end
 
 local function abilFeatures(bot, f)
   if next(KV.hero) ~= nil then
+    -- the heroes' KV rows and ids by side, by name: ours, theirs from its pick (or the unit once listed), whether or
+    -- not its row is seen this step (training's hero id is the game's, never fogged)
     for k = 0, 1 do
       local hr = S.hrow[k + 1]
-      if hr[1] == 0 and f.m[k + 1] and f.x[k * NF + k + 1] > 0.5 and f.unit[k + 1] then
-        local name = f.unit[k + 1]:GetUnitName()
+      local name = k == 0 and bot:GetUnitName() or S.them_name
+      if hr[1] == 0 and name then
         if name:sub(1, 14) == "npc_dota_hero_" then name = name:sub(15) end
         local e = KV.hero[name]
         if e then S.hrow[k + 1] = {e[1], e[2]}
@@ -795,29 +797,13 @@ local function abilFeatures(bot, f)
     f.utab = KV.unit
   end
   for sl = 0, NSLOT - 1 do S.ab_name[sl] = ""; S.ab_bits[sl] = 0; S.ab_ok[sl] = false end
+  abil_rows(f, 0, bot)
+  -- their ability rows and every seen unit row's modifiers, by the row's slot (our hero's row always seen)
   for k = 0, MAXU - 1 do
     local u = f.unit[k + 1]
-    if f.m[k + 1] and (k == 0 or f.x[k * NF + 13] > 0.5) and u then
-      local l = u:GetLocation(); at_x[k], at_y[k], done[k] = l.x, l.y, false
-    else
-      at_x[k], at_y[k], done[k] = 0, 0, true
-    end
-  end
-  abil_rows(f, 0, bot)
-  mod_rows(f, bot)
-  local me = bot:GetLocation()
-  local seen1 = false  -- (their ability rows only with their hero's seen token row)
-  for q = 0, MAXU - 1 do
-    seen1 = seen1 or (f.m[q + 1] and f.x[q * NF + 2] > 0.5 and f.x[q * NF + 13] > 0.5)
-  end
-  if seen1 then for _, h in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES) or {}) do abil_rows(f, 1, h) end end
-  local radius = 3000
-  for _, kr in ipairs({{UNIT_LIST_ENEMY_HEROES, 1800}, {UNIT_LIST_ALLIED_CREEPS, 1600}, {UNIT_LIST_ENEMY_CREEPS, 1600},
-                       {UNIT_LIST_ALLIED_BUILDINGS, radius}, {UNIT_LIST_ENEMY_BUILDINGS, radius}}) do
-    local rr = math.min(kr[2], radius)
-    for _, u in ipairs(GetUnitList(kr[1]) or {}) do
-      local p = call(u, "GetLocation")
-      if p and (p.x - me.x) ^ 2 + (p.y - me.y) ^ 2 <= rr * rr then mod_rows(f, u) end
+    if f.m[k + 1] and u and (k == 0 or f.x[k * NF + 13] > 0.5) then
+      if f.x[k * NF + 2] > 0.5 then abil_rows(f, 1, u) end  -- (their hero's seen row; no illusion has one)
+      mod_rows(f, k, u)
     end
   end
 end
@@ -871,7 +857,7 @@ local function itemStep(bot, f, typ, step, now)
   local h = S.items
   if S.item_busy_until > 0 then
     local a = S.item_busy
-    local finished = now >= S.item_busy_until or not a or n0(call(a, "GetCurrentCharges")) ~= S.item_busy_charges
+    local finished = now >= S.item_busy_until or not a or nz(pc(a, "GetCurrentCharges")) ~= S.item_busy_charges
                      or bot:GetModifierByName("modifier_tango_heal") >= 0
     if not finished then return NOOP end
     S.item_busy_until = -1
@@ -881,17 +867,12 @@ local function itemStep(bot, f, typ, step, now)
   local sl, abs_ = {}, {}
   local any = false
   for k = 0, S_SLOTS - 1 do
-    local a = bot:GetItemInSlot(k)
-    local s = {id = 0, charges = 0, cd = 0, effect = false, usable = false}
+    local id, a, ch, cd, usable = item_slot(bot, k, mana)
+    local s = {id = id, charges = ch or 0, cd = cd or 0, effect = false, usable = usable or false}
     sl[k] = s
     if a then
       abs_[k] = a
-      s.id = h.id[a:GetName()] or 0
-      s.charges = a:GetCurrentCharges()
-      s.cd = max(0.0, a:GetCooldownTimeRemaining())
-      s.effect = effect_on(bot, s.id)
-      s.usable = k < MAIN_SLOTS and h.usable[s.id + 1] > 0 and s.cd <= 0.11 and mana >= h.cost[s.id + 1] - 0.5
-                 and (h.need[s.id + 1] <= 0 or s.charges > 0)
+      s.effect = effect_on(bot, id)
       any = any or s.usable
     end
   end
@@ -922,7 +903,7 @@ end
 local P = {}
 local function pick(v, vo, n, mask, sample, temp)  -- v[vo + 1 .. vo + n]; mask[1..n] or nil; the 0-based choice
   if temp <= 0 then temp = S.temp end
-  if S.argmax and not sample then
+  if not sample then  -- greedy
     local best = -1
     for i = 0, n - 1 do
       if (not mask or mask[i + 1]) and (best < 0 or v[vo + i + 1] > v[vo + best + 1]) then best = i end
@@ -936,26 +917,18 @@ local function pick(v, vo, n, mask, sample, temp)  -- v[vo + 1 .. vo + n]; mask[
 end
 
 -- ---------------------------------------------------------------- one think
-local tmask, types, um, castv = {}, {}, {}, {}
+local tmask, types, um = {}, {}, {}
+local FIRST_ACT = 0.01  -- the first acting time (s from the horn; step 0 observes only)
 local function think()
   local bot = GetBot()
   if not bot or not bot:IsAlive() then return end
-  local pull_at = cfgnum("drill_pull_at", 0)
-  if not (pull_at > 0 and cfgnum("drill_pull_attack", 0) > 0) then return end
   local now = DotaTime()
-  if S == nil or S.at ~= pull_at then init(bot, now, pull_at) end
-  local acting = now >= pull_at
+  if S == nil then init(bot) end
+  local acting = now >= FIRST_ACT
   if now < 0 then return end  -- the whole game from the horn (no inference before it)
-  local step = floor((now - S.t0) / STEP_DT + 1e-6)
+  local step = floor(now / STEP_DT + 1e-6)
   if step <= S.last_step then return end
   S.last_step = step
-  do  -- history 0: training's isolated 300-step windows, the net's state cleared every RESET_STEPS steps
-    local wi = floor(step / RESET_STEPS)
-    if wi ~= S.win then
-      if S.win ~= nil then S.st = botnet.new_state(NET, "sliding") end
-      S.win = wi
-    end
-  end
   local R = rows(bot)
   wholeRows(bot, R, step)
   local f = tokens(R, step, acting, bot:GetLocation())
@@ -978,7 +951,7 @@ local function think()
       end
     end
   end
-  local o = botnet.step(NET, S.st, f)
+  local o = botnet.step(NET, S.st, f, step)
   local x = f.x
   local anyt = false
   for k = 0, NTG - 1 do
@@ -987,35 +960,34 @@ local function think()
     else
       local xo = k * NF
       local ours, creep = x[xo + 6] < 0.5, x[xo + 3] + x[xo + 4] + x[xo + 5] > 0.5
-      -- (bot_net_legal: any of our creeps is a target, not only those under half health: humans also pull aggro by
-      -- attacking full-health own creeps)
-      tmask[k + 1] = f.m[k + 1] and (not S.legal or not ours or creep)
+      -- (of ours only creeps, any of them, not only those under half health: humans also pull aggro by attacking
+      -- full-health own creeps)
+      tmask[k + 1] = f.m[k + 1] and (not ours or creep)
     end
     anyt = anyt or tmask[k + 1]
   end
   for k = 1, NTYPE do types[k] = true end
   if not anyt then types[ATTACK + 1] = false end
   local can_cast = false
-  if o.has_cast then for sl = 0, NSLOT - 1 do if S.ab_ok[sl] then can_cast = true end end end
+  for sl = 0, NSLOT - 1 do if S.ab_ok[sl] then can_cast = true end end
   if not can_cast then types[CAST + 1] = false end
   local keep = false
   if o.chg then
     local c = o.chg
-    if S.argmax and not S.gate_sample then keep = c <= 0
-    else keep = RNG.uniform(S.rng) >= 1 / (1 + exp(-c)) end
+    keep = RNG.uniform(S.rng) >= 1 / (1 + exp(-c))
     types[NOOP + 1] = false
     local anyty = false
     for k = 1, NTYPE do anyty = anyty or types[k] end
     if not anyty then keep = true end
   end
   local typ = keep and NOOP or pick(o.type, 0, NTYPE, types, S.type_sample, -1)
-  local cell = pick(o.cell, 0, NCELL, nil, S.cell_sample, S.cell_sample and 1 or -1)
+  local cell = pick(o.cell, 0, NCELL, nil, true, 1)
   local target = pick(o.target, 0, NTG, tmask, false, -1)
   local swinging = x[14] > 0.5
-  if swinging and not S.prev_swing then S.swing_t = now; S.swing_lat = bot:GetLastAttackTime() end
+  if swinging and not S.prev_swing then S.swing_t = now end
   S.prev_swing = swinging
-  if S.commit_swing and swinging and (S.commit_release and bot:GetLastAttackTime() == S.swing_lat or (not S.commit_release and now - S.swing_t < bot:GetAttackPoint()))
-     and S.last_type == ATTACK then
+  -- commit_swing: an attack swing in its attack point keeps its target
+  if swinging and now - S.swing_t < bot:GetAttackPoint() and S.last_type == ATTACK then
     for k = 0, MAXU - 1 do
       if f.m[k + 1] and (S.last_ent == THEM and x[k * NF + 2] > 0.5 or (S.last_ent ~= THEM and f.ent[k + 1] == S.last_ent)) then
         typ = ATTACK; target = k

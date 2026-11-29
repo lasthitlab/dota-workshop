@@ -1,8 +1,9 @@
 -- mock_api.lua: a small deterministic stand-in for the bot API, enough for luabot.lua to run a mid-lane minute.
--- Two heroes, two creep waves walking and fighting, four mid towers, a few items, abilities and modifiers. The world
--- reacts to the bot's orders (moves and attacks), so a change in the bot's decisions changes the world after it.
--- MOCK.log collects the orders ("t step order args"). Not a game: positions and damage follow simple rules only.
--- Globals read: MOCK_HERO (our hero's unit name, default npc_dota_hero_nevermore), MOCK_SEED.
+-- Two heroes (and an illusion of theirs, which the bot must not list), two creep waves walking and fighting, four mid
+-- towers, a few items, abilities and modifiers. The world reacts to the bot's orders (moves and attacks), so a change
+-- in the bot's decisions changes the world after it. MOCK.log collects the orders ("t step order args"). Not a game:
+-- positions and damage follow simple rules only.
+-- Globals read: MOCK_HERO, MOCK_THEM (our and their hero's key in HEROES, default nevermore), MOCK_SEED.
 MOCK = {log = {}, t = -1.0, seed = MOCK_SEED or 1}
 local lcg = MOCK.seed
 local function rnd() lcg = (lcg * 1103515245 + 12345) % 2147483648; return lcg / 2147483648 end
@@ -45,7 +46,7 @@ function Unit:GetUnitName() return self.name end
 function Unit:GetPlayerID() return self.pid or -1 end
 function Unit:IsHero() return self.hero == true end
 function Unit:IsTower() return self.tower == true end
-function Unit:IsIllusion() return false end
+function Unit:IsIllusion() return self.illusion == true end
 function Unit:GetLevel() return self.level or 1 end
 function Unit:GetFacing() return self.facing end
 function Unit:GetAttackDamage() return self.dmg end
@@ -127,17 +128,31 @@ function Abil:IsInAbilityPhase() return false end
 function Abil:GetToggleState() return false end
 function Abil:GetAutoCastState() return false end
 
-local HERO = MOCK_HERO or "npc_dota_hero_nevermore"
-local razes = {abil("nevermore_shadowraze1", 1, 75), abil("nevermore_shadowraze2", 1, 75), abil("nevermore_shadowraze3", 1, 75),
-               abil("nevermore_necromastery", 1), abil("nevermore_dark_lord", 0), abil("nevermore_requiem", 0, 150)}
+-- the heroes the mock can play: their 6 ability slots ({name, level, mana}), a modifier of their own, attack values
+local HEROES = {
+  nevermore = {abil = {{"nevermore_shadowraze1", 1, 75}, {"nevermore_shadowraze2", 1, 75}, {"nevermore_shadowraze3", 1, 75},
+                       {"nevermore_necromastery", 1}, {"nevermore_dark_lord", 0}, {"nevermore_requiem", 0, 150}},
+               mod = "modifier_nevermore_necromastery", range = 500, pspeed = 1200, apt = 0.5},
+  queenofpain = {abil = {{"queenofpain_shadow_strike", 1, 110}, {"queenofpain_blink", 0, 60}, {"queenofpain_scream_of_pain", 1, 95},
+                         {"queenofpain_sonic_wave", 0, 250}, {"generic_hidden", 0}, {"generic_hidden", 0}},
+                 mod = "modifier_queenofpain_shadow_strike", range = 550, pspeed = 1500, apt = 0.56},
+}
+local function hero(key, o)
+  local h = assert(HEROES[key], "mock_api: no hero " .. tostring(key))
+  o.name, o.hero, o.range, o.pspeed, o.apt, o.spa = "npc_dota_hero_" .. key, true, h.range, h.pspeed, h.apt, 1.6
+  o.abil = {}
+  for i, a in ipairs(h.abil) do o.abil[i] = abil(a[1], a[2], a[3]) end
+  o.mods = o.mods or {}
+  o.mods[h.mod] = {-1, 3}
+  return unit(o)
+end
 local tango = abil("item_tango", 1); tango.charges = 3
 local flask = abil("item_flask", 1); flask.charges = 1
-MOCK.bot = unit{name = HERO, team = TEAM_RADIANT, pid = 0, hero = true, x = -1200, y = -1100, mhp = 600, hp = 560, dmg = 52,
-                range = 500, pspeed = 1200, spa = 1.6, apt = 0.5, abil = razes, items = {tango, flask, abil("item_branches", 1)},
-                mods = {modifier_nevermore_necromastery = {-1, 3}}}
-local them = unit{name = "npc_dota_hero_nevermore", team = TEAM_DIRE, pid = 5, hero = true, x = 600, y = 500, mhp = 600, dmg = 50,
-                  range = 500, pspeed = 1200, spa = 1.6, apt = 0.5, abil = {abil("nevermore_shadowraze1", 1, 75)},
-                  mods = {modifier_tango_heal = {8, 0}}}
+MOCK.bot = hero(MOCK_HERO or "nevermore", {team = TEAM_RADIANT, pid = 0, x = -1200, y = -1100, mhp = 600, hp = 560, dmg = 52,
+                items = {tango, flask, abil("item_branches", 1)}})
+local them = hero(MOCK_THEM or "nevermore", {team = TEAM_DIRE, pid = 5, x = 600, y = 500, mhp = 600, dmg = 50,
+                  mods = {modifier_tango_heal = {8, 0}}})
+local them_ill = hero(MOCK_THEM or "nevermore", {team = TEAM_DIRE, pid = 5, x = 450, y = 350, mhp = 600, dmg = 50, illusion = true})
 local towers = {}
 for _, d in ipairs({{TEAM_RADIANT, 1, -1544, -1408}, {TEAM_RADIANT, 2, -4672, -4016}, {TEAM_DIRE, 1, 524, 652},
                     {TEAM_DIRE, 2, 4100, 3500}}) do
@@ -164,6 +179,7 @@ function GetTimeOfDay() return (MOCK.t / 600 + 0.25) % 1 end
 function GetTower(team, which) return towers[team * 10 + (which == TOWER_MID_1 and 1 or 2)] end
 function GetOpposingTeam() return TEAM_DIRE end
 function GetTeamPlayers(team) return team == TEAM_DIRE and {5} or {0} end
+function GetSelectedHeroName(pid) return pid == 5 and them.name or MOCK.bot.name end
 function IsHeroAlive(pid) return pid == 5 and them.alive or MOCK.bot.alive end
 function GetRuneStatus(r) return MOCK.t > 0 and (floor(MOCK.t / 120) % 2 == 0 and RUNE_STATUS_AVAILABLE or RUNE_STATUS_MISSING) or RUNE_STATUS_UNKNOWN end
 function GetRuneType(r) return r == 0 and RUNE_HASTE or RUNE_DOUBLEDAMAGE end
@@ -190,7 +206,7 @@ function MOCK.tick(dt)
     b.x, b.y = b.x + (o[2].x - b.x) * s, b.y + (o[2].y - b.y) * s
     b.facing = math.deg(math.atan2(o[2].y - b.y, o[2].x - b.x)) % 360
   elseif o and o[1] == "attack" then b.target = o[2] else b.target = nil end
-  for _, a in ipairs(razes) do a.cd = math.max(0, a.cd - dt) end
+  for _, a in ipairs(b.abil) do a.cd = math.max(0, a.cd - dt) end
   them.x, them.y = them.x + 20 * (rnd() - 0.5), them.y + 20 * (rnd() - 0.5)
   for _, u in ipairs(units) do
     if u.alive and u.creep then

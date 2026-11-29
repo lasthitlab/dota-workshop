@@ -204,7 +204,7 @@ function BotRuntime.KickBotVM()
 end
 
 -- Rune pickups for the bot: in a custom game the stock Action_PickUpRune on a river power spot is mostly a silent
--- no-op (observed: no order reaches this filter). So the luabot (CONFIG luabot_rune_move 1) moves to the spot's exact
+-- no-op (observed: no order reaches this filter). So the luabot moves to the spot's exact
 -- place and the filter makes that bot order a pickup of the rune there (the nearest within RUNE_SPOT_R of the spot);
 -- no rune there: the order dropped, like a pickup of nothing.
 -- (Bot orders reach this filter with issuer -1: the bot is known by the ordered unit's player.)
@@ -276,7 +276,14 @@ end
 local function manage(b)
 	local hero = b.hero
 	if hero == nil or hero:IsNull() or not hero:IsAlive() then return end
-	local skills = BotRuntime.SKILL_BUILDS[hero:GetUnitName()] or SF_SKILLS
+	local skills = BotRuntime.SKILL_BUILDS[hero:GetUnitName()]
+	if skills == nil then  -- a hero without a training build learns nothing (no other hero's build)
+		if not b.no_build then
+			b.no_build = true
+			print("[lhl] BotRuntime: no skill build for " .. hero:GetUnitName() .. ": the bot learns no abilities")
+		end
+		skills = {}
+	end
 	while b.skill_index <= #skills and b.skill_index <= hero:GetLevel() do
 		local a = hero:FindAbilityByName(skills[b.skill_index])
 		if a == nil then b.skill_index = b.skill_index + 1; break end

@@ -90,7 +90,7 @@ function CLastHitMid:InitGameMode()
 	-- Pre-game >= 30 s: the lane spawners build each wave one creep at a time over the 30 s before it leaves, and the
 	-- first wave leaves whole at the horn only if they had those 30 s (measured in the client: pre-game 0 -> 0 creeps
 	-- at 0:01, 2 at 0:05, 24 (all six lanes' waves) only by 0:30; pre-game 35 -> 24 at -0:01, leaving at 0:00). The
-	-- training games had the whole first wave at 0:00. The bots' first step is at the horn either way (luabot drill_pull_at 0.01).
+	-- training games had the whole first wave at 0:00. The bots' first step is at the horn either way (luabot FIRST_ACT 0.01).
 	GameRules:SetPreGameTime(Lobby.PRE_GAME_S or 30)
 	GameRules:SetCustomGameEndDelay(5)
 	GameRules:SetSafeToLeave(true)
