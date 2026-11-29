@@ -15,12 +15,12 @@ the shipped release model. DIR defaults to luabot/rt/ and STEM to MODEL's stem; 
 GAME.json (default MODEL_game.json) is dota-bc-bot's `python -m dotabc.export game BUILD OUT.json` for the build the
 training data was parsed on.
 
-MAPDIR is one of dota-parse's maps/<id>/ (the map the training data was built on): its ground.json.gz, the ground
+MAPDIR is one of dota-tables's dotatables/maps/<id>/ (the map the training data was built on): its ground.json.gz, the ground
 grid {"origin": int, "step": int, "cells": N, "rows": N lists of N integer heights}, rows[gy][gx] the height at world
 (origin + gx * step, origin + gy * step), and its fog file fow.bin.gz (FOW3) with the rune spawners. --ground replaces
 the map's grid (a model trained on another grid). Neither is part of this repository.
 
-    python lua_net/build_model.py ~/models/l4h_u50.txt --map ~/dota-parse/maps/7fc24ff13fcbe684 \
+    python lua_net/build_model.py ~/models/l4h_u50.txt --map ~/dota-tables/dotatables/maps/7fc24ff13fcbe684 \
         --ground ~/maps/ground_l4h.json --stem l4h
 """
 import argparse

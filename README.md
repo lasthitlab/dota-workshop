@@ -66,7 +66,7 @@ The bot loads a model as two Lua chunks (the bot VM can load Lua and nothing els
   (`<model>_items.txt`) and the map's ground-height grid.
 
 ```bash
-python lua_net/build_model.py PATH/model.txt --map PATH/dota-parse/maps/ID --stem mymodel   # -> luabot/rt/mymodel_*.lua
+python lua_net/build_model.py PATH/model.txt --map PATH/dota-tables/dotatables/maps/ID --stem mymodel   # -> luabot/rt/mymodel_*.lua
 ```
 
 - `model.txt` is dota-bc-bot's export (`scripts/train.py --out model.txt` writes `model.txt`, `model_inputs.txt` and
@@ -74,10 +74,10 @@ python lua_net/build_model.py PATH/model.txt --map PATH/dota-parse/maps/ID --ste
 - `model_game.json` beside it holds the game values of the model's KV set (tower stats, the backdoor rule, the
   clock, the KV attack values of heroes and creeps); dota-bc-bot's export writes it, `python -m dotabc.export game
   BUILD OUT.json` writes it for an older model (`--game` names another file).
-- `--map` is the map the training data was built on, one of [dota-parse](https://github.com/lasthitlab/dota-parse)'s
-  `maps/<id>/`: its ground-height grid (`ground.json.gz`, `{"origin", "step", "cells", "rows"}`, see its
-  `docs/inputs.md`) and the power rune spawners in its fog file. `--ground GROUND.json` replaces the grid (a model
-  trained on another one). Map data is game-derived and not part of this repository.
+- `--map` is the map the training data was built on, one of [dota-tables](https://github.com/lasthitlab/dota-tables)'s
+  `dotatables/maps/<id>/`: its ground-height grid (`ground.json.gz`, `{"origin", "step", "cells", "rows"}`) and the
+  power rune spawners in its fog file. `--ground GROUND.json` replaces the grid (a model trained on another one). Map
+  data is game-derived and not part of this repository.
 - The generated files are gitignored. Weights never go into git.
 
 **The shipped model** (`l4h`, the Workshop default) is not in this repository. Its three files (`l4h_u50.txt`,
