@@ -154,7 +154,7 @@
         humanSection.visible = mode === "hvb";
         bot2Row.visible = mode === "bvb";
         bot1Label.text = EvU.loc(mode === "hvb" ? "lhl_bot_hero" : "lhl_bot_radiant");
-        const temp = EvU.num(s.temperature, 0.7);
+        const temp = EvU.num(s.temperature, 0.5);
         tempSlider.enabled = editable;
         if (!tempSlider.mousedown && tempSendScheduled === null)
             tempSlider.SetValueNoEvents(temp);

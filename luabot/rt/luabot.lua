@@ -5,9 +5,8 @@
 --
 -- Globals read at load: LUABOT_CFG (the options below, set by bots/bot_generic.lua). The model is the pair
 -- worker_runtime/<stem>_net.lua + <stem>_tab.lua (lua_net/build_model.py), stem = CFG.luabot_stem.
--- The model's layout comes from its file (botnet.lua): dota-bc-bot's 45 unit columns / 78 globals, or the shipped l4h
--- model's 49 / 90 (with the derived last-hitting columns 34 hits to kill and 35 landing time). Both are whole-game
--- layouts: steps from the horn (step = DotaTime / 0.1, nothing before 0), the core's context as training's crops (the
+-- The model's layout comes from its file (botnet.lua): dota-bc-bot's 45 unit columns / 78 globals, a whole-game
+-- layout: steps from the horn (step = DotaTime / 0.1, nothing before 0), the core's context as training's crops (the
 -- model's crop length and history, botnet.new_state), the lane or world frame, time of day, the two power rune spots'
 -- records, vitals, their hero listed beyond the rows' query, their hero's memory row within THEM_R, the clock / rune
 -- globals, the two rune spot targets and their pickup (a move onto the spot: the addon's order filter makes it a
@@ -44,25 +43,15 @@ local PI = math.pi
 local fmt = string.format
 
 local MAXU, NTYPE, NDIR, NRAD, NCELL = 16, 6, 16, 4, 64
-local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- the model's layout: 49 / 90 or 45 / 78; 2 rune spot targets
-local LAYOUT = NET.layout                   -- the layout meta: {4, world, history, no_time, glob_add, band(, bounty)} (NG 90)
-                                            -- or {5, world, history, band, bounty} (NG 78)
+local NF, NG, NR = NET.NF, NET.NG, NET.NR  -- 45 / 78 (dota-bc-bot); 2 rune spot targets
+local LAYOUT = NET.layout                   -- {5, world, history, band, bounty}
 local NTG = MAXU + NR                       -- the target head's choices: the unit slots, then the rune spot targets
--- unit columns (0-based): the 49-column layout has 23 our-hero flag, 24 zero, 34 hits to kill and 35 landing time; the
--- 45-column one has none of them, so its columns from the facing on sit 2 lower (D) and those after the armor 4 lower:
--- hero level / 30, backdoor protection, the fog row (remembered, since seen), the world place (x y z), the vitals (6)
-local LH_COLS = NF == 49
-local D = LH_COLS and 0 or -2
-local X_HLVL = LH_COLS and 36 or 32
-local X_BDP, X_FOG, X_ABS, X_VIT = X_HLVL + 1, X_HLVL + 2, X_HLVL + 4, X_HLVL + 7
+-- unit columns (0-based): hero level / 30, backdoor protection, fog row (remembered, since seen), world place (x y z), vitals (6)
+local X_HLVL, X_BDP, X_FOG, X_ABS, X_VIT = 32, 33, 34, 36, 39
 -- globals (0-based): our health / 255, the standing order's type one-hot (6) and a standing move's cell (cos, sin,
 -- radius / 1200), the standing order's age, the ground ring (32), our mana, radiant, the clock's 6, their hero alive,
--- per rune spot its record (13: AVAILABLE, MISSING, since / 60 s, type one-hot 10). The 90-global layout also has a
--- constant 1 (3) and columns its model does not read (0)
-local G90 = NG == 90
-local G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE
-if G90 then G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 1, 7, 16, 17, 54, 56, 57, 63, 64
-else G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 10, 11, 43, 44, 45, 51, 52 end
+-- per rune spot its record (13: AVAILABLE, MISSING, since / 60 s, type one-hot 10).
+local G_HP, G_LAST, G_AGE, G_GROUND, G_MANA, G_RAD, G_TIME, G_ALIVE, G_RUNE = 0, 1, 10, 11, 43, 44, 45, 51, 52
 local G_RSPOT = 13
 local RUNE, RUNE_ENT, NSPOT, THEM_R = 6, -20, 2, 1600
 local RUNE_LOC = {"RUNE_POWERUP_1", "RUNE_POWERUP_2"}
@@ -177,9 +166,8 @@ local function init(bot)
   S.st = botnet.new_state(NET, {crop = NET.crop, hist = LAYOUT[3]})
   S.items = TAB.items
   S.inv_body = NET.inv1 ~= nil and S.items ~= nil
-  S.self_mask = NET.t.self_mask  -- (l4h: its training's mask on our token's columns)
   S.type_sample = cfgnum("bot_net_type_sample", 0) >= 1
-  S.temp = cfgnum("bot_net_temp", 0.7)
+  S.temp = cfgnum("bot_net_temp", 0.5)
   S.last_type, S.last_ent, S.last_cell, S.last_change = -1, -1, -1, -1
   S.last_px, S.last_py = 0, 0
   S.prev, S.pairs, S.launches, S.bdp = {}, {}, {}, {}
@@ -188,13 +176,9 @@ local function init(bot)
   S.ab_name, S.ab_bits, S.ab_ok = {}, {}, {}
   S.item_busy_until, S.item_busy, S.item_busy_charges = -1, nil, 0
   frame_init(bot)
-  -- the world axes or the lane frame; the bounty countdown's period (l4h: 180 when its meta has none)
   S.world = LAYOUT[2] > 0.5
-  if G90 then S.no_time, S.bounty = LAYOUT[4] > 0.5, #LAYOUT > 6 and LAYOUT[7] or 180
-  else
-    S.no_time, S.bounty = false, LAYOUT[5]
-    assert(S.bounty == GAME.clock.bounty, "luabot: the layout's bounty period is not its KV set's clock")
-  end
+  S.no_time, S.bounty = false, LAYOUT[5]
+  assert(S.bounty == GAME.clock.bounty, "luabot: the layout's bounty period is not its KV set's clock")
   S.rad = team == TEAM_RADIANT
   if S.world then FR.dx, FR.dy, FR.lx, FR.ly, FR.ox, FR.oy = 1, 0, 0, 1, 0, 0 end
   -- their hero's name (its KV rows, attack values) before we see it: the opposing player's pick
@@ -527,7 +511,6 @@ local function tokens(R, step, at_order, at)
   f.gt = gt
   local g = f.g
   g[G_HP + 1] = me.hp / 255.0
-  if G90 then g[4] = 1.0 end
   local la_tgt, bd_creeps = nil, {}
   if at_order and S.last_type >= 0 then
     g[G_LAST + S.last_type + 1] = 1.0
@@ -574,9 +557,7 @@ local function tokens(R, step, at_order, at)
       g[G_GROUND + 2 * k + j + 1] = (ground(qx, qy) - gz) / 100
     end
   end
-  local u0 = me
   local L = S.launches
-  local mask = S.self_mask
   for k = 0, n - 1 do
     local r = R[idx[k + 1]]
     local xo = k * NF
@@ -611,11 +592,10 @@ local function tokens(R, step, at_order, at)
       x[xo + 22] = (r.hp - pv[3]) / 255.0
       x[xo + 23] = 1
     end
-    if LH_COLS then x[xo + 24] = k == 0 and 1.0 or 0.0 end
-    x[xo + D + 26] = r.fx; x[xo + D + 27] = r.fy
-    x[xo + D + 28] = (la_tgt ~= nil and type(la_tgt) ~= "number" and r.ent == la_tgt) and 1.0 or 0.0
-    x[xo + D + 29] = r.dmg / 100; x[xo + D + 30] = r.spa / 2000; x[xo + D + 31] = r.apt / 1000
-    x[xo + D + 32] = r.pspeed / 1000; x[xo + D + 33] = r.rng / 1000; x[xo + D + 34] = r.armor / 100
+    x[xo + 24] = r.fx; x[xo + 25] = r.fy
+    x[xo + 26] = (la_tgt ~= nil and type(la_tgt) ~= "number" and r.ent == la_tgt) and 1.0 or 0.0
+    x[xo + 27] = r.dmg / 100; x[xo + 28] = r.spa / 2000; x[xo + 29] = r.apt / 1000
+    x[xo + 30] = r.pspeed / 1000; x[xo + 31] = r.rng / 1000; x[xo + 32] = r.armor / 100
     if r.kind <= 1 and (r.seen or k == 0 or r.fog > 0) then x[xo + X_HLVL + 1] = (r.level >= 0 and r.level or r.unit:GetLevel()) / 30.0 end
     if r.kind == TOWER and r.tier >= 2 then  -- backdoor: off while a lane creep of the other side is near, on BACKDOOR_T s later
       local b = S.bdp[r.ent]
@@ -629,20 +609,10 @@ local function tokens(R, step, at_order, at)
       elseif not b[1] and gt - b[2] >= BACKDOOR_T then b[1] = true end
       x[xo + X_BDP + 1] = b[1] and 1.0 or 0.0
     end
-    if k > 0 and LH_COLS then  -- (the 49-column layout only: hits to kill, landing time)
-      if r.kind >= 2 and u0.dmg > 0 then
-        local a = r.armor / 10
-        x[xo + 35] = min(r.health / (u0.dmg * (1 - 0.06 * a / (1 + 0.06 * abs(a)))) / 10, 1.0)
-      end
-      x[xo + 36] = u0.apt / 1000 + (u0.pspeed > 0 and x[xo + 9] * 1000 / u0.pspeed or 0.0)
-    end
     do  -- the remembered row, the world place, a hero's vitals
       if r.fog > 0 then x[xo + X_FOG + 1] = 1; x[xo + X_FOG + 2] = min(r.fog / 600.0, 1.0) end
       if S.world then x[xo + X_ABS + 1] = r.x / 4096; x[xo + X_ABS + 2] = r.y / 4096; x[xo + X_ABS + 3] = r.z / 256 end
       if r.kind <= 1 and r.vit then for i = 1, 6 do x[xo + X_VIT + i] = r.vit[i] / 1000 end end
-    end
-    if k == 0 and mask and #mask == NF then
-      for j = 1, NF do x[xo + j] = x[xo + j] * mask[j] end
     end
     f.m[k + 1] = true
     f.unit[k + 1] = r.unit
@@ -1024,8 +994,20 @@ local function think()
     local a = name ~= "" and bot:GetAbilityByName(name) or nil
     if a then
       local bits = S.ab_bits[sl]
+      -- Prefer live engine GetBehavior() over static KV bits for cast dispatch: some 7.42 abilities
+      -- (e.g. storm_spirit_static_remnant with is_point_targeted=1) have static KV NO_TARGET but
+      -- runtime ABILITY_BEHAVIOR_POINT (16), so Action_UseAbility(a) is silently rejected.
+      local beh = pc(a, "GetBehavior")
+      local is_unit, is_point
+      if type(beh) == "number" and beh > 0 then
+        is_unit = floor(beh / 8) % 2 == 1
+        is_point = floor(beh / 16) % 2 == 1
+      else
+        is_unit = floor(bits / 2) % 2 == 1
+        is_point = floor(bits / 4) % 2 == 1
+      end
       local u, c = -1, -1
-      if floor(bits / 2) % 2 == 1 then
+      if is_unit then
         for k = 0, MAXU - 1 do
           local un = f.unit[k + 1]
           um[k + 1] = f.m[k + 1] and un ~= nil and (k == 0 or un:CanBeSeen())
@@ -1035,7 +1017,7 @@ local function think()
           bot:Action_UseAbilityOnEntity(a, f.unit[u + 1])
           issued = true
         end
-      elseif floor(bits / 4) % 2 == 1 then
+      elseif is_point then
         c = pick(o.cast_cell, sl * NCELL, NCELL, nil, false, -1)
         local an, r = floor(c / NRAD) * 2 * PI / NDIR, RADII[c % NRAD]
         local px, py, pz = world(loc, r * cos(an), r * sin(an))

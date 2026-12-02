@@ -26,14 +26,18 @@ Lobby = Lobby or {}
 Lobby.HEROES = {
 	{ name = "npc_dota_hero_nevermore", trained = true },
 	{ name = "npc_dota_hero_lina", trained = true },
-	{ name = "npc_dota_hero_dragon_knight", trained = true },
+	{ name = "npc_dota_hero_queenofpain", trained = true },
+	{ name = "npc_dota_hero_invoker", trained = true },
+	{ name = "npc_dota_hero_storm_spirit", trained = true },
+	{ name = "npc_dota_hero_void_spirit", trained = true },
 	{ name = "npc_dota_hero_obsidian_destroyer", trained = true },
-	{ name = "npc_dota_hero_queenofpain", trained = false }, -- experimental: never trained on
+	{ name = "npc_dota_hero_dragon_knight", trained = true },
+	{ name = "npc_dota_hero_zuus", trained = true },
 }
 -- The models the bot can run (a choice in the lobby): stems of worker_runtime/<stem>_net.lua + _tab.lua, in order; the
 -- first is the default. integ/assemble.sh STEMS writes them into bot_models.lua (outside the game, e.g.
--- test/lobby_test.lua: l4h only). The bot reads the same file and gets the choice as an index (channel cfg).
-Lobby.MODELS = { "l4h" }
+-- test/lobby_test.lua: w64 only). The bot reads the same file and gets the choice as an index (channel cfg).
+Lobby.MODELS = { "w64" }
 do
 	local ok, list = pcall(require, "bot_models")
 	if ok and type(list) == "table" and #list > 0 then Lobby.MODELS = list end
@@ -41,7 +45,7 @@ end
 Lobby.TEMP_MIN = 0.3
 Lobby.TEMP_MAX = 1.5
 Lobby.TEMP_STEP = 0.05
-Lobby.TEMP_DEFAULT = 0.7
+Lobby.TEMP_DEFAULT = 0.5
 Lobby.SEED_MAX = 2147483647
 Lobby.PRE_GAME_S = 30 -- the lane spawners build the first wave over the 30 s of pre-game before the horn; with 10 s
 -- only 8-9 of 24 creeps were out at the horn, and neither the strategy time nor hero_demo's dota_spawn_creeps (a

@@ -51,7 +51,7 @@
 			<Panel class="EvRow">
 				<Label class="EvRowLabel" text="#lhl_temperature" />
 				<Slider id="TempSlider" class="HorizontalSlider EvSlider" direction="horizontal" min="0.3" max="1.5" />
-				<Label id="TempValue" class="EvValue" text="0.70" />
+				<Label id="TempValue" class="EvValue" text="0.50" />
 			</Panel>
 			<Label class="EvHint" text="#lhl_temperature_hint" />
 

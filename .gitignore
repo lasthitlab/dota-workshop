@@ -11,3 +11,7 @@ models/
 # dev outputs
 dev/run/
 addon/test/out/
+# Panorama compiled by the Workshop Tools (from addon/content/panorama)
+addon/game/panorama/**/*.vxml_c
+addon/game/panorama/**/*.vjs_c
+addon/game/panorama/**/*.vcss_c

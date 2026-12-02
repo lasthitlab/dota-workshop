@@ -33,18 +33,23 @@ rejects("team bad", "human_team", "neutral", "bad_value")
 ok_is("precision exact", "precision", "exact", "exact")
 rejects("precision bad", "precision", "int4", "bad_value")
 local models0 = Lobby.MODELS
-Lobby.MODELS = { "l4h", "mymodel" }
+Lobby.MODELS = { "w64", "mymodel" }
 ok_is("model listed", "model", "mymodel", "mymodel")
-rejects("model unlisted", "model", "w64", "bad_value")
+rejects("model unlisted", "model", "l4h", "bad_value")
 rejects("model number", "model", 1, "bad_value")
-check("model index", Lobby.ModelIndex("l4h") == 0 and Lobby.ModelIndex("mymodel") == 1 and Lobby.ModelIndex("x") == nil)
+check("model index", Lobby.ModelIndex("w64") == 0 and Lobby.ModelIndex("mymodel") == 1 and Lobby.ModelIndex("x") == nil)
 Lobby.MODELS = models0
 
--- heroes
+-- heroes (9 trained mid heroes)
+check("9 heroes", #Lobby.HEROES == 9, tostring(#Lobby.HEROES))
 for _, k in ipairs({ "human_hero", "bot1_hero", "bot2_hero" }) do
 	ok_is(k .. " sf", k, "npc_dota_hero_nevermore", "npc_dota_hero_nevermore")
 	ok_is(k .. " od", k, "npc_dota_hero_obsidian_destroyer", "npc_dota_hero_obsidian_destroyer")
-	ok_is(k .. " qop (experimental)", k, "npc_dota_hero_queenofpain", "npc_dota_hero_queenofpain")
+	ok_is(k .. " qop", k, "npc_dota_hero_queenofpain", "npc_dota_hero_queenofpain")
+	ok_is(k .. " invoker", k, "npc_dota_hero_invoker", "npc_dota_hero_invoker")
+	ok_is(k .. " storm", k, "npc_dota_hero_storm_spirit", "npc_dota_hero_storm_spirit")
+	ok_is(k .. " void", k, "npc_dota_hero_void_spirit", "npc_dota_hero_void_spirit")
+	ok_is(k .. " zuus", k, "npc_dota_hero_zuus", "npc_dota_hero_zuus")
 	rejects(k .. " axe", k, "npc_dota_hero_axe", "bad_hero")
 	rejects(k .. " nil", k, nil, "bad_hero")
 end
@@ -103,7 +108,7 @@ local c = Lobby.BotConfigsFor(s)
 check("hvb one bot", #c == 1)
 check("hvb bot on dire", c[1].team == 3 and c[1].team_name == "dire")
 check("hvb bot hero", c[1].hero == "npc_dota_hero_lina")
-check("hvb int8", c[1].int8 == true and c[1].seed == 10 and c[1].temperature == 0.7)
+check("hvb int8", c[1].int8 == true and c[1].seed == 10 and c[1].temperature == 0.5)
 s.human_team = "dire"
 check("hvb human dire -> bot radiant", Lobby.BotConfigsFor(s)[1].team == 2)
 s.mode, s.bot2_hero, s.precision = "bvb", "npc_dota_hero_dragon_knight", "exact"
@@ -114,7 +119,7 @@ check("bvb heroes", c[1].hero == "npc_dota_hero_lina" and c[2].hero == "npc_dota
 check("bvb seeds", c[1].seed == 10 and c[2].seed == 11)
 check("bvb exact", c[1].int8 == false and c[2].precision == "exact")
 check("default model", c[1].model == Lobby.MODELS[1] and c[1].model_index == 0 and c[2].model_index == 0)
-Lobby.MODELS = { "l4h", "mymodel" }
+Lobby.MODELS = { "w64", "mymodel" }
 s.model = "mymodel"
 c = Lobby.BotConfigsFor(s)
 check("model choice", c[1].model == "mymodel" and c[1].model_index == 1 and c[2].model_index == 1)

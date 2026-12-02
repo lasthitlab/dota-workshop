@@ -9,7 +9,7 @@ plus --opt overrides (bot_net_temp, bot_net_seed, bot_net_type_sample, luabot_in
 (mock_api.lua's HEROES: nevermore, queenofpain; default nevermore). Prints the bot's orders, one line each, and a summary; exits 1 on a Lua error. A check
 that the whole runtime runs on a built model (observation, forward, heads, items, orders), not a measure of play.
 
-    python luabot/test/smoke.py l4h --seconds 60
+    python luabot/test/smoke.py w64 --seconds 60
 """
 import argparse
 import re

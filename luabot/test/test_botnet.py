@@ -2,9 +2,9 @@
 
     python luabot/test/test_botnet.py        (or pytest luabot/test)
 
-fixtures/nf49 and fixtures/nf45 are tiny random models (width 16, 2 mixer layers, 2 core layers of 4 heads, band 6)
-of the two layouts, 16 frames each, with a reference forward's float32 outputs in ref.npz: nf49 has the offset-bias
-LayerNorm core, nf45 the rotary RMSNorm core (the core's explicit metadata: no biases or offset tables in the file). They pin the forward of both layouts; lua_net/parity_dotabc.py checks
+fixtures/nf45 is a tiny random model (width 16, 2 mixer layers, 2 core layers of 4 heads, band 6), 16 frames, with a
+reference forward's float32 outputs in ref.npz: the rotary RMSNorm core (the core's explicit metadata: no biases or
+offset tables in the file). It pins the forward; lua_net/parity_dotabc.py checks
 the 45-column forward against dota-bc-bot's JAX code directly.
 """
 import sys
@@ -20,8 +20,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 
 def test_fixtures():
-    for d in ("nf49", "nf45"):
-        assert parity_check.check(FIX / d, tol=1e-5) == 0, d
+    assert parity_check.check(FIX / "nf45", tol=1e-5) == 0, "nf45"
 
 
 def load_error(edit, lua_edit: str = "") -> str:

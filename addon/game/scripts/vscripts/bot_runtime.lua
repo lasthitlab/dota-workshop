@@ -25,25 +25,10 @@
 BotRuntime = BotRuntime or {}
 BotRuntime.bots = BotRuntime.bots or {}   -- pid -> { cfg, hero, skill_index, item_index, next_purchase }
 
-local SF_SKILLS = {
-	"nevermore_shadowraze1", "nevermore_dark_lord", "nevermore_shadowraze1", "nevermore_dark_lord",
-	"nevermore_shadowraze1", "nevermore_dark_lord", "nevermore_shadowraze1", "nevermore_dark_lord",
-	"nevermore_requiem", "nevermore_necromastery", "nevermore_requiem", "nevermore_necromastery",
-	"nevermore_necromastery", "nevermore_necromastery", "nevermore_requiem",
-}
-local function build(q, w, e, r)
-	return { q, w, q, e, q, r, q, w, w, w, r, e, e, e, r }
-end
-BotRuntime.SKILL_BUILDS = {
-	npc_dota_hero_nevermore = SF_SKILLS,
-	npc_dota_hero_lina = build("lina_dragon_slave", "lina_light_strike_array", "lina_fiery_soul", "lina_laguna_blade"),
-	npc_dota_hero_dragon_knight = build("dragon_knight_breathe_fire", "dragon_knight_dragon_tail",
-		"dragon_knight_wyrms_wrath", "dragon_knight_elder_dragon_form"),
-	npc_dota_hero_obsidian_destroyer = build("obsidian_destroyer_arcane_orb", "obsidian_destroyer_astral_imprisonment",
-		"obsidian_destroyer_equilibrium", "obsidian_destroyer_sanity_eclipse"),
-	npc_dota_hero_queenofpain = build("queenofpain_shadow_strike", "queenofpain_blink", "queenofpain_scream_of_pain",
-		"queenofpain_sonic_wave"),
-}
+local ok_od, OpenDotaBuilds = pcall(require, "mid_builds_opendota")
+if not ok_od or type(OpenDotaBuilds) ~= "table" then OpenDotaBuilds = { skills = {}, items = {} } end
+BotRuntime.SKILL_BUILDS = OpenDotaBuilds.skills or {}
+BotRuntime.ITEM_BUILDS = OpenDotaBuilds.items or {}
 BotRuntime.ITEM_BUILD = {
 	"item_tango", "item_branches", "item_branches", "item_faerie_fire",
 	"item_enchanted_mango", "item_enchanted_mango", "item_bottle",
@@ -297,9 +282,10 @@ local function manage(b)
 		b.skill_index = b.skill_index + 1
 	end
 	local now = GameRules:GetGameTime()
-	if now < b.next_purchase or b.item_index > #BotRuntime.ITEM_BUILD then return end
+	local items = BotRuntime.ITEM_BUILDS[hero:GetUnitName()] or BotRuntime.ITEM_BUILD
+	if now < b.next_purchase or b.item_index > #items then return end
 	b.next_purchase = now + 1
-	local name = BotRuntime.ITEM_BUILD[b.item_index]
+	local name = items[b.item_index]
 	local cost = GetItemCost(name)
 	if hero:GetGold() < cost then return end
 	local item = CreateItem(name, hero, hero)

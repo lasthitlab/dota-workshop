@@ -53,7 +53,7 @@ for f in sorted((ADDON / "src" / "panorama").glob("*.ts")):
     used |= {t for t in re.findall(r'"(lhl_\w+)"', src) if not t.endswith("_")}
     for prefix in re.findall(r'"(lhl_\w+_)"\s*\+', src):
         family = {"lhl_team_": ["radiant", "dire"], "lhl_precision_": ["fast", "exact"],
-                  "lhl_model_": ["l4h"]}.get(prefix)
+                  "lhl_model_": ["w64"]}.get(prefix)
         if family is None:
             errors.append(f"{f.name}: dynamic token family {prefix}* has no known members in check_ui.py")
         else:

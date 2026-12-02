@@ -20,8 +20,7 @@ grid {"origin": int, "step": int, "cells": N, "rows": N lists of N integer heigh
 (origin + gx * step, origin + gy * step), and its fog file fow.bin.gz (FOW3) with the rune spawners. --ground replaces
 the map's grid (a model trained on another grid). Neither is part of this repository.
 
-    python lua_net/build_model.py ~/models/l4h_u50.txt --map ~/dota-tables/dotatables/maps/7fc24ff13fcbe684 \
-        --ground ~/maps/ground_l4h.json --stem l4h
+    python lua_net/build_model.py ~/models/model.txt --map ~/dota-tables/dotatables/maps/7fc24ff13fcbe684 --stem w64
 """
 import argparse
 import gzip

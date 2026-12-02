@@ -9,16 +9,13 @@
 -- (Convars and net tables do not exist in the bot VM; hidden modifiers are not visible to the bot API.)
 
 -- The shipped options (luabot.lua's CFG keys; the lobby adds its temperature, precision and seed, bot_models.lua the
--- model's stem). The rest of luabot.lua's play is fixed (its header).
+-- model's stem). Sample action type & cast slot at the lobby's temperature (default 0.50): greedy type_sample=0
+-- suppresses casts whenever P(CAST) < P(MOVE) on non-SF heroes.
 local SHIPPED = {
-	bot_net_type_sample = 1, -- the action type and the cast slot sampled
+	bot_net_type_sample = 1,
 }
 
--- Per-model options over SHIPPED (applied after the lobby's model choice). l4h (the 49-column release model) plays
--- with the action type greedy (type_sample 0), as it was evaluated.
-local STEM_OPTS = {
-	l4h = { bot_net_type_sample = 0 },
-}
+local STEM_OPTS = {}
 
 local team = GetBot():GetTeam()
 local state = "wait" -- wait -> run | dead (load failed)

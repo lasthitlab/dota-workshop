@@ -3,13 +3,13 @@
 # single source of the bot: copied, never forked) in scripts/vscripts/worker_runtime/ (luabot.lua dofile()s
 # "worker_runtime/<module>"). Panorama is not included: the Workshop Tools compile addon/content/panorama.
 #
-# STEMS (env, default "l4h"): the models the lobby offers, in order, the first the default. Each needs
+# STEMS (env, default "w64"): the models the lobby offers, in order, the first the default. Each needs
 # luabot/rt/<stem>_net.lua and <stem>_tab.lua (lua_net/build_model.py). scripts/vscripts/bot_models.lua lists them, for
 # the lobby (lobby.lua) and the bot (bots/bot_generic.lua).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 DEST=${1:?usage: assemble.sh DEST}
-STEMS=${STEMS:-l4h}
+STEMS=${STEMS:-w64}
 RT="$ROOT/luabot/rt"
 for s in $STEMS; do
   for f in "$RT/${s}_net.lua" "$RT/${s}_tab.lua"; do
