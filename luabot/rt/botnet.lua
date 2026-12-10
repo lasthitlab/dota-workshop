@@ -36,7 +36,7 @@
 
 local M = {}
 
-local MAXU, NTYPE, NCELL, HEADS = 16, 6, 64, 4   -- HEADS: the token mixer's pool heads
+local MAXU, NTYPE, NCELL, HEADS = 16, 6, 64, 4   -- HEADS: the width must divide by it
 local NSLOT_AB, KA, KMOD = 6, 27, 8
 local NA = 2 * NSLOT_AB
 local NTOK = MAXU + 1
@@ -161,24 +161,17 @@ local function relu_range(y, a, b) for i = a, b do if y[i] < 0 then y[i] = 0 end
 local function silu_range(y, a, b) for i = a, b do local v = y[i]; y[i] = v / (1 + exp(-v)) end end
 
 -- the tensor names this forward knows (N: a block index); anything else is refused
-local KNOWN_LIN = {"tok1", "tok2", "glob", "pool", "type", "cell", "q", "k", "chg", "inv1", "inv2", "ab1", "ab1_kv", "ab2",
-  "abmax.o", "abmax.t", "qs", "ks", "cs", "qu", "ku", "ccell", "mod.m1", "mod.m2", "hkv", "ukv"}
-local KNOWN_PLAIN = {"abemb", "mod.emb", "mod.kemb", "hemb", "remb", "tattn", "tln", "trope", "trms", "self_mask",
+local KNOWN_LIN = {"tok1", "glob", "pool", "type", "cell", "q", "k", "chg", "inv1", "inv2", "ab1", "ab1_kv",
+  "abmax.o", "abmax.t", "qs", "ks", "cs", "qu", "ku", "ccell", "mod.m1", "hkv", "ukv"}
+local KNOWN_PLAIN = {"abemb", "mod.emb", "hemb", "remb", "tattn", "tln", "trope", "trms", "self_mask",
   "type_logprior", "no_self_seen", "policy_version", "crop", "tower_t2", "fast10", "mod_bag"}
-local GDSQ_LIN = {"cin", "gx", "gc", "ff1", "ff2", "pkv", "po"}
 local FAST10_LIN = {"w_pool", "lat.ff1", "lat.ff2", "u_ff1", "u_cin", "u_ff2", "u_gc"}
 local FAST10_PLAIN = {"lat.mix_ln", "lat.mix_w", "lat.ff_ln", "lat.out_ln"}
 local TATTN_LIN = {"qkv", "o", "ff1", "ff2"}
 local function known_name(name)
   for _, n in ipairs(KNOWN_PLAIN) do if name == n then return true end end
   for _, n in ipairs(KNOWN_LIN) do if name == n .. ".w" or name == n .. ".b" then return true end end
-  local l, rest = name:match("^layer(%d+)%.(.+)$")
-  if l then
-    if rest == "ln1" or rest == "pq" then return true end
-    for _, n in ipairs(GDSQ_LIN) do if rest == n .. ".w" or rest == n .. ".b" then return true end end
-    return false
-  end
-  l, rest = name:match("^fast10%.hop(%d+)%.(.+)$")
+  local l, rest = name:match("^fast10%.hop(%d+)%.(.+)$")
   if l then
     for _, n in ipairs(FAST10_PLAIN) do if rest == n then return true end end
     for _, n in ipairs(FAST10_LIN) do if rest == n .. ".w" or rest == n .. ".b" then return true end end
@@ -230,13 +223,9 @@ function M.load(wt, opts)
   local NFm, NGm = wt.NF, wt.NG
   net.NF, net.NG = NFm, NGm
   local f10 = t["fast10"]
-  net.is_fast10 = f10 ~= nil
-  if net.is_fast10 then
-    net.f10_hops, net.f10_M = f10[1], f10[2]
-    net.glob, net.tok1, net.tok2, net.pool = L("glob", NGm, W), L("tok1", NFm, W), nil, L("pool", (net.f10_M + 2) * W, W)
-  else
-    net.glob, net.tok1, net.tok2, net.pool = L("glob", NGm, W), L("tok1", NFm, W), L("tok2", W, W), L("pool", 2 * W, W)
-  end
+  if f10 == nil then error("botnet: not a fast10 model (no fast10 tensor; the token-stack encoder is no longer supported)") end
+  net.f10_hops, net.f10_M = f10[1], f10[2]
+  net.glob, net.tok1, net.pool = L("glob", NGm, W), L("tok1", NFm, W), L("pool", (net.f10_M + 2) * W, W)
   net.tower_t2 = T("tower_t2")[1]
   net.crop = T("crop")[1]
   net.remb = T("remb")                  -- the rune spot targets' keys
@@ -244,8 +233,7 @@ function M.load(wt, opts)
   net.type, net.cell, net.q, net.k = L("type", W, NTYPE), L("cell", W, NCELL), L("q", W, W), L("k", W, W)
   net.chg = L("chg", W, 1, false)
   net.inv1, net.inv2 = L("inv1", nil, W, false), L("inv2", W, W, false)
-  net.layers = {}
-  if net.is_fast10 then
+  do
     net.f10 = {}
     local M = net.f10_M
     for l = 0, net.f10_hops - 1 do
@@ -266,16 +254,6 @@ function M.load(wt, opts)
         u_gc = L(p .. "u_gc", W, W),
         dp = dp,
       }
-    end
-  else
-    local nl = 0
-    while t["layer" .. nl .. ".ln1"] do nl = nl + 1 end
-    assert(nl > 0, "botnet: no token mixer layers")
-    for l = 0, nl - 1 do
-      local p = "layer" .. l .. "."
-      net.layers[l + 1] = {ln1 = T(p .. "ln1"), pq = T(p .. "pq"), K = #T(p .. "pq") / W, pkv = L(p .. "pkv", W, 2 * W),
-        po = L(p .. "po", nil, W), cin = L(p .. "cin", W, W), gc = L(p .. "gc", W, W), ff1 = L(p .. "ff1", W, 2 * W),
-        ff2 = L(p .. "ff2", 2 * W, W), gx = L(p .. "gx", W, W)}
     end
   end
   local c = T("tattn")
@@ -307,23 +285,14 @@ function M.load(wt, opts)
   -- abilities: rows encoded, max-pooled per hero (abmax); modifiers; static KV rows; the cast heads
   net.abemb = T("abemb")
   net.nab = #net.abemb / W
-  if net.is_fast10 then
-    net.ab1 = L("ab1", nil, W)
-    net.ab1_kv = L("ab1_kv", nil, W, false)
-    net.ab2 = nil
-  else
-    net.ab1, net.ab2 = L("ab1", nil, W), L("ab2", W, W)
-    net.ab1_kv = nil
-  end
+  net.ab1 = L("ab1", nil, W)
+  net.ab1_kv = L("ab1_kv", nil, W, false)
   net.amo, net.amt = L("abmax.o", W, W), L("abmax.t", W, W)
   if t["mod.emb"] then
     net.memb, net.nmod = t["mod.emb"], #t["mod.emb"] / W
     net.m1 = L("mod.m1", 3, W)
-    if not net.is_fast10 then net.m2 = L("mod.m2", W, W) end
-    -- fast10's bag: mod_bag 1 = relu (GPU / --expand device training), absent or 0 = linear (TPU / bit-set)
-    net.mod_relu = net.is_fast10 and t["mod_bag"] ~= nil and t["mod_bag"][1] == 1
-    net.kemb = t["mod.kemb"]
-    net.nkind = net.kemb and #net.kemb / W or 0
+    -- the bag: mod_bag 1 = relu (GPU / --expand device training), absent or 0 = linear (TPU / bit-set)
+    net.mod_relu = t["mod_bag"] ~= nil and t["mod_bag"][1] == 1
   end
   if t.hemb then
     net.hemb, net.hkv, net.ukv = t.hemb, L("hkv", nil, W), L("ukv", nil, W)
@@ -334,9 +303,9 @@ function M.load(wt, opts)
   local nt = NTOK
   net.nt = nt
   local Dh = W / net.TH
-  local pool_n = net.is_fast10 and ((net.f10_M + 2) * W) or (2 * W)
-  local f10_M = net.is_fast10 and net.f10_M or 1
-  local f10_dp = (net.is_fast10 and net.f10[1].dp) or W
+  local pool_n = (net.f10_M + 2) * W
+  local f10_M = net.f10_M
+  local f10_dp = net.f10[1].dp
   net.buf = {h = zeros(nt * W), x = zeros(nt * W), kv = zeros(nt * 2 * W), tmp = zeros(nt * 2 * W), u = zeros(nt * W),
     g = zeros(nt * W), a = zeros(nt * W), ha = zeros(NA * W), ain = {}, msum = zeros(W), e = zeros(W), my = zeros(W),
     gl = zeros(NGm), o = zeros(4 * W), cs = zeros(W),
@@ -473,8 +442,6 @@ local function tattn_core(net, st, s, present, t)
   st.tn = st.tn + 1
 end
 
--- one token mixer layer on h's present tokens (m[t+1], t 0-based): each step's context = K learnt queries' attention
--- pool over its tokens; h += sigmoid(gx(x) + gc(cs)) * ff2(relu(ff1(x + cin(cs)))), x = ln1(h)
 -- Fast10 O(N) interleaved multi-hop spatial encoder: [VPU-sum M-latent pool -> 4W latent MLP -> gated unit FFN] x L
 local function fast10_spatial(net, h, m)
   local W, M, B = net.W, net.f10_M, net.buf
@@ -571,62 +538,11 @@ local function fast10_spatial(net, h, m)
   return lat
 end
 
-local function gdsq(net, P, h, m, nt)
-  local W, D, B = net.W, net.D, net.buf
-  local x, kv, o, att, cs, ci, cg, a, f1, u, g = B.x, B.kv, B.o, B.att, B.cs, B.ci, B.cg, B.a, B.tmp, B.u, B.g
-  for t = 0, nt - 1 do
-    if m[t + 1] then
-      ln(P.ln1, h, t * W, x, t * W, W)
-      lin(P.pkv, x, t * W, kv, t * 2 * W)
-    end
-  end
-  local pq, K = P.pq, P.K
-  local scale = 1 / sqrt(D)
-  for q = 0, K - 1 do
-    for hh = 0, HEADS - 1 do
-      local qo = q * W + hh * D
-      local best = -1e300
-      for j = 0, nt - 1 do
-        if m[j + 1] then
-          local ko, s_ = j * 2 * W + hh * D, 0
-          for d = 1, D do s_ = s_ + pq[qo + d] * kv[ko + d] end
-          s_ = s_ * scale
-          att[j + 1] = s_
-          if s_ > best then best = s_ end
-        end
-      end
-      local sum = 0
-      for j = 0, nt - 1 do if m[j + 1] then local e = exp(att[j + 1] - best); att[j + 1] = e; sum = sum + e end end
-      for d = 1, D do o[qo + d] = 0 end
-      for j = 0, nt - 1 do
-        if m[j + 1] then
-          local w_, vo = att[j + 1] / sum, j * 2 * W + W + hh * D
-          for d = 1, D do o[qo + d] = o[qo + d] + w_ * kv[vo + d] end
-        end
-      end
-    end
-  end
-  lin(P.po, o, 0, cs, 0)
-  lin(P.cin, cs, 0, ci, 0)
-  lin(P.gc, cs, 0, cg, 0)
-  for t = 0, nt - 1 do
-    if m[t + 1] then
-      local to = t * W
-      for i = 1, W do a[i] = x[to + i] + ci[i] end
-      lin(P.ff1, a, 0, f1, 0)
-      relu_range(f1, 1, 2 * W)
-      lin(P.ff2, f1, 0, u, 0)
-      lin(P.gx, x, to, g, 0)
-      for i = 1, W do h[to + i] = h[to + i] + u[i] / (1 + exp(-(g[i] + cg[i]))) end
-    end
-  end
-end
-
 function M.step(net, st, f, t)
   local W, B, out = net.W, net.buf, net.out
   local nt = net.nt
   local h, m, tmp = B.h, B.m, B.tmp
-  local P = M.prof  -- optional {clock = fn, embed =, mixer =, core =, heads =}: seconds summed per part
+  local P = M.prof  -- optional {clock = fn, embed =, mixer = (the fast10 encoder), core =, heads =}: seconds summed per part
   local c0 = P and P.clock()
   for i = 1, nt * W do h[i] = 0 end
   for t = 1, nt do m[t] = false end
@@ -653,7 +569,7 @@ function M.step(net, st, f, t)
   -- the ability rows' encodings ha [NA x W] (absent 0)
   local ha = B.ha
   for i = 1, NA * W do ha[i] = 0 end
-  if net.is_fast10 then
+  do
     local emb, nab, ain = net.abemb, net.nab, B.ain
     local ka_kv = net.ab1_kv and net.ab1_kv.nin or 0
     for k = 0, NA - 1 do
@@ -669,24 +585,6 @@ function M.step(net, st, f, t)
         local id = f.abid[k + 1]
         if not (id >= 0 and id < nab) then id = 0 end
         local eo = id * W
-        for i = 1, W do local v = ha[ko + i] + emb[eo + i]; ha[ko + i] = v > 0 and v or 0 end
-      end
-    end
-  else
-    local ka, emb, nab, ain = net.ab1.nin, net.abemb, net.nab, B.ain
-    for k = 0, NA - 1 do
-      if f.am[k + 1] then
-        local kv = f.abkv[k + 1]
-        for i = 1, ka do
-          if i <= KA then ain[i] = f.ab[k * KA + i]
-          else local v = kv and kv[i - KA]; ain[i] = v or 0 end
-        end
-        lin(net.ab1, ain, 0, tmp, 0)
-        relu_range(tmp, 1, W)
-        lin(net.ab2, tmp, 0, ha, k * W)
-        local id = f.abid[k + 1]
-        if not (id >= 0 and id < nab) then id = 0 end
-        local eo, ko = id * W, k * W
         for i = 1, W do local v = ha[ko + i] + emb[eo + i]; ha[ko + i] = v > 0 and v or 0 end
       end
     end
@@ -714,137 +612,78 @@ function M.step(net, st, f, t)
     if fm[k + 1] then
       m[k + 2] = true
       local ho, xo = (1 + k) * W, k * NFm
-      if net.is_fast10 then
-        lin(net.tok1, x, xo, h, ho)
-        if mods and net.mod_relu then  -- relu bag: tok1(x) + relu(sum_{j: id>0} emb[id_j] + m1(sum_j mf_j))
-          local mf3, memb, nmod = B.mf3, net.memb, net.nmod
-          mf3[1], mf3[2], mf3[3] = 0, 0, 0
-          for i = 1, W do msum[i] = 0 end
-          for j = 0, KMOD - 1 do
-            local id = f.mi[k * KMOD + j + 1]
-            if id > 0 and id < nmod then
-              local fo = (k * KMOD + j) * 3
-              mf3[1] = mf3[1] + f.mf[fo + 1]
-              mf3[2] = mf3[2] + f.mf[fo + 2]
-              mf3[3] = mf3[3] + f.mf[fo + 3]
+      lin(net.tok1, x, xo, h, ho)
+      if mods and net.mod_relu then  -- relu bag: tok1(x) + relu(sum_{j: id>0} emb[id_j] + m1(sum_j mf_j))
+        local mf3, memb, nmod = B.mf3, net.memb, net.nmod
+        mf3[1], mf3[2], mf3[3] = 0, 0, 0
+        for i = 1, W do msum[i] = 0 end
+        for j = 0, KMOD - 1 do
+          local id = f.mi[k * KMOD + j + 1]
+          if id > 0 and id < nmod then
+            local fo = (k * KMOD + j) * 3
+            mf3[1] = mf3[1] + f.mf[fo + 1]
+            mf3[2] = mf3[2] + f.mf[fo + 2]
+            mf3[3] = mf3[3] + f.mf[fo + 3]
+            local eo = id * W
+            for i = 1, W do msum[i] = msum[i] + memb[eo + i] end
+          end
+        end
+        lin(net.m1, mf3, 0, e, 0)
+        for i = 1, W do local v = msum[i] + e[i]; if v > 0 then h[ho + i] = h[ho + i] + v end end
+      elseif mods then  -- TPU-exact fused bag-of-modifiers: tok1(x) + m1(sum_j mf_j) + sum_{unique id>0} emb[id]
+        local mf3, memb, nmod = B.mf3, net.memb, net.nmod
+        mf3[1], mf3[2], mf3[3] = 0, 0, 0
+        local seen_mod = {}
+        for j = 0, KMOD - 1 do
+          local id = f.mi[k * KMOD + j + 1]
+          if id > 0 and id < nmod then
+            local fo = (k * KMOD + j) * 3
+            mf3[1] = mf3[1] + f.mf[fo + 1]
+            mf3[2] = mf3[2] + f.mf[fo + 2]
+            mf3[3] = mf3[3] + f.mf[fo + 3]
+            if not seen_mod[id] then
+              seen_mod[id] = true
               local eo = id * W
-              for i = 1, W do msum[i] = msum[i] + memb[eo + i] end
+              for i = 1, W do h[ho + i] = h[ho + i] + memb[eo + i] end
             end
-          end
-          lin(net.m1, mf3, 0, e, 0)
-          for i = 1, W do local v = msum[i] + e[i]; if v > 0 then h[ho + i] = h[ho + i] + v end end
-        elseif mods then  -- TPU-exact fused bag-of-modifiers: tok1(x) + m1(sum_j mf_j) + sum_{unique id>0} emb[id]
-          local mf3, memb, nmod = B.mf3, net.memb, net.nmod
-          mf3[1], mf3[2], mf3[3] = 0, 0, 0
-          local seen_mod = {}
-          for j = 0, KMOD - 1 do
-            local id = f.mi[k * KMOD + j + 1]
-            if id > 0 and id < nmod then
-              local fo = (k * KMOD + j) * 3
-              mf3[1] = mf3[1] + f.mf[fo + 1]
-              mf3[2] = mf3[2] + f.mf[fo + 2]
-              mf3[3] = mf3[3] + f.mf[fo + 3]
-              if not seen_mod[id] then
-                seen_mod[id] = true
-                local eo = id * W
-                for i = 1, W do h[ho + i] = h[ho + i] + memb[eo + i] end
-              end
-            end
-          end
-          lin(net.m1, mf3, 0, e, 0)
-          for i = 1, W do h[ho + i] = h[ho + i] + e[i] end
-        end
-        if kvs then
-          local is_our = x[xo + 1] > 0.5
-          local is_thr = (not is_our) and (x[xo + 2] > 0.5) and (x[xo + 13] > 0.5)
-          local hs = is_our and 0 or (is_thr and 1 or -1)
-          local he = net.hemb
-          if hs >= 0 then
-            local hid = f.hid[hs + 1]
-            if hid > 0 and (hid + 1) * W <= #he then
-              local row = f.hrow[hs + 1]
-              assert(#row == net.hkv.nin, "botnet: hrow width")
-              lin(net.hkv, row, 0, hy, 0)
-              local eo = hid * W
-              for i = 1, W do h[ho + i] = h[ho + i] + hy[i] + he[eo + i] end
-            end
-          end
-          local ut
-          if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > net.tower_t2 and 2 or 1
-          elseif x[xo + 3] > 0.5 then ut = 3 elseif x[xo + 4] > 0.5 then ut = 4 elseif x[xo + 5] > 0.5 then ut = 5 else ut = 0 end
-          local utab = f.utab
-          if ut > 0 and utab and ut < #utab then
-            local row = utab[ut + 1]
-            assert(#row == net.ukv.nin, "botnet: utab row width")
-            lin(net.ukv, row, 0, hy, 0)
-            for i = 1, W do h[ho + i] = h[ho + i] + hy[i] end
           end
         end
-        if x[xo + 1] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mo[i] end
-        elseif x[xo + 2] > 0.5 and x[xo + 13] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mt[i] end end
-        relu_range(h, ho + 1, ho + W)
-      else
-        lin(net.tok1, x, xo, tmp, 0)
-        relu_range(tmp, 1, W)
-        lin(net.tok2, tmp, 0, h, ho)
-        if mods then  -- m2(sum_j relu(emb[id] + m1(features) [+ kemb[kind]]))
-          for i = 1, W do msum[i] = 0 end
-          local memb, nmod, kemb, nkind = net.memb, net.nmod, net.kemb, net.nkind
-          for j = 0, KMOD - 1 do
-            local id = f.mi[k * KMOD + j + 1]
-            if id > 0 and id < nmod then
-              lin(net.m1, f.mf, (k * KMOD + j) * 3, e, 0)
-              if kemb then
-                local kd = f.mk[k * KMOD + j + 1]
-                if not (kd >= 0 and kd < nkind) then kd = 0 end
-                local ko = kd * W
-                for i = 1, W do e[i] = e[i] + kemb[ko + i] end
-              end
-              local eo = id * W
-              for i = 1, W do local v = e[i] + memb[eo + i]; if v > 0 then msum[i] = msum[i] + v end end
-            end
-          end
-          lin(net.m2, msum, 0, my, 0)
-          for i = 1, W do h[ho + i] = h[ho + i] + my[i] end
-        end
-        if kvs then  -- its hero's KV row and id embedding, its unit type's row
-          local hs = x[xo + 1] > 0.5 and 0 or (x[xo + 2] > 0.5 and 1 or -1)
-          local he = net.hemb
-          if hs >= 0 then
-            local hid = f.hid[hs + 1]
-            if hid > 0 and (hid + 1) * W <= #he then
-              local row = f.hrow[hs + 1]
-              assert(#row == net.hkv.nin, "botnet: hrow width")
-              lin(net.hkv, row, 0, hy, 0)
-              local eo = hid * W
-              for i = 1, W do h[ho + i] = h[ho + i] + hy[i] + he[eo + i] end
-            end
-          end
-          local ut  -- 1 tier-1 tower, 2 tier 2+ (base damage above net.tower_t2), 3 melee, 4 ranged, 5 siege creep, 0 other
-          if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > net.tower_t2 and 2 or 1
-          elseif x[xo + 3] > 0.5 then ut = 3 elseif x[xo + 4] > 0.5 then ut = 4 elseif x[xo + 5] > 0.5 then ut = 5 else ut = 0 end
-          local utab = f.utab
-          if ut > 0 and utab and ut < #utab then
-            local row = utab[ut + 1]
-            assert(#row == net.ukv.nin, "botnet: utab row width")
-            lin(net.ukv, row, 0, hy, 0)
-            for i = 1, W do h[ho + i] = h[ho + i] + hy[i] end
-          end
-        end
-        -- ours; theirs into their hero's row seen this step (x[1], x[12])
-        if x[xo + 1] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mo[i] end end
-        if x[xo + 2] > 0.5 and x[xo + 13] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mt[i] end end
-        relu_range(h, ho + 1, ho + W)
+        lin(net.m1, mf3, 0, e, 0)
+        for i = 1, W do h[ho + i] = h[ho + i] + e[i] end
       end
+      if kvs then
+        local is_our = x[xo + 1] > 0.5
+        local is_thr = (not is_our) and (x[xo + 2] > 0.5) and (x[xo + 13] > 0.5)
+        local hs = is_our and 0 or (is_thr and 1 or -1)
+        local he = net.hemb
+        if hs >= 0 then
+          local hid = f.hid[hs + 1]
+          if hid > 0 and (hid + 1) * W <= #he then
+            local row = f.hrow[hs + 1]
+            assert(#row == net.hkv.nin, "botnet: hrow width")
+            lin(net.hkv, row, 0, hy, 0)
+            local eo = hid * W
+            for i = 1, W do h[ho + i] = h[ho + i] + hy[i] + he[eo + i] end
+          end
+        end
+        local ut
+        if x[xo + 15] > 0.5 then ut = x[xo + xdmg] * 100 > net.tower_t2 and 2 or 1
+        elseif x[xo + 3] > 0.5 then ut = 3 elseif x[xo + 4] > 0.5 then ut = 4 elseif x[xo + 5] > 0.5 then ut = 5 else ut = 0 end
+        local utab = f.utab
+        if ut > 0 and utab and ut < #utab then
+          local row = utab[ut + 1]
+          assert(#row == net.ukv.nin, "botnet: utab row width")
+          lin(net.ukv, row, 0, hy, 0)
+          for i = 1, W do h[ho + i] = h[ho + i] + hy[i] end
+        end
+      end
+      if x[xo + 1] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mo[i] end
+      elseif x[xo + 2] > 0.5 and x[xo + 13] > 0.5 then for i = 1, W do h[ho + i] = h[ho + i] + mt[i] end end
+      relu_range(h, ho + 1, ho + W)
     end
   end
   local c1 = P and P.clock()
-  local f10_lat
-  if net.is_fast10 then
-    f10_lat = fast10_spatial(net, h, m)
-  else
-    for l = 1, #net.layers do gdsq(net, net.layers[l], h, m, nt) end
-  end
+  local f10_lat = fast10_spatial(net, h, m)
   local c2 = P and P.clock()
   -- (absent rows: never written, still 0)
   -- pool: the global token and the max over the present units (none: 0) [+ M latents for fast10]
@@ -859,7 +698,7 @@ function M.step(net, st, f, t)
     end
   end
   if not any then for i = 1, W do pooled[W + i] = 0 end end
-  if net.is_fast10 then
+  do
     local mw = net.f10_M * W
     for i = 1, mw do pooled[2 * W + i] = f10_lat[i] end
   end

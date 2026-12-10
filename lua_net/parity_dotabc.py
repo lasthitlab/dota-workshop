@@ -6,7 +6,7 @@
     python lua_net/parity_dotabc.py check OUT
 
 gen writes OUT/net.lua (bn2lua.py), OUT/frames.lua (T random-but-valid frames, default 330: the core's ring of 256
-wraps) and OUT/ref.npz: dotabc.model.forward's heads and core state in float32. The core's matmuls, which the trainer
+wraps) and OUT/ref.npz: the dotabc policy's heads and core state in float32. The core's matmuls, which the trainer
 runs in bf16, are run in float32 here (jnp.bfloat16 swapped for float32 during the call), so the comparison is float32
 against double. The cast heads (conditioned on one slot in JAX) are evaluated once per slot.
 
@@ -42,22 +42,20 @@ def lua(v):
 def gen(model: Path, out: Path, T: int, seed: int) -> None:
     import jax
     import jax.numpy as jnp
-    from dotabc import export, inputs, model as dm
+    import dotabc.models.policy  # noqa: F401  (wires dotabc's feature tables into dotapolicy)
     from dotabc.consts import NG, NF
+    from dotabc.data import features as inputs
+    from dotabc.training import export
+    from dotabc.training.train import TrainArgs
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run([sys.executable, str(HERE / "bn2lua.py"), str(model), str(out / "net.lua")], check=True)
-    p, W, extra = export.load(model)
+    inputs.set_subset(TrainArgs.mod_vocab)
+    inputs.set_kv_sets(TrainArgs.kv_sets)
+    pol, W, extra = export.load(model)
     assert "trope" in extra and "trms" in extra, "not a rotary-core model"
-    root = Path(dm.__file__).resolve().parents[1]
-    inputs.set_subset(root / "configs/modifier_inputs.json")
-    inputs.set_kv_sets("A=6987,B=6997")
-    p = jax.tree_util.tree_map(jnp.asarray, p)
-    assert "chg" in p and "inv1" in p, "no act gate / inventory encoder in the file"
-    heads, band = p["tattn"][0]["qkv"]["w"].shape[2], int(extra["layout"][3])
-    ma = dm.ModelArgs(width=W, layers=len(p["layers"]), latents=p["layers"][0]["pq"].shape[0], tattn=len(p["tattn"]),
-                      tattn_heads=heads, band=band, attn="einsum")
+    assert int(extra["mod_bag"][0]) == 1, "the reference runs the modifier bag on unpacked inputs (mod_bag 1)"
     r = np.random.default_rng(seed)
-    nab, Fi = p["abemb"].shape[0], p["inv1"]["w"].shape[0]
+    nab, Fi = pol.abemb[...].shape[0], pol.inv1.w[...].shape[0]
     keep = np.array(sorted(inputs.KEEP), np.int32)
     nks = len(inputs.KVS)
     ks = int(r.integers(0, nks))
@@ -93,7 +91,6 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     hrow = [np.asarray(inputs.HKV_S[ks, h], np.float64) for h in hid]
     utab = [[]] + [np.asarray(inputs.UKV_S[ks, i], np.float64).tolist() for i in range(1, inputs.UKV_S.shape[1])]
     # the JAX forward, float32 throughout (the core's bf16 swapped for float32)
-    cap = dm.Cap(T * (U + 1), T * U * KMOD, T * U)
     j = lambda a: jnp.asarray(a)[None]
     abmod = (j(MI), j(MR), j(MS), j(A), j(AI), j(AM), j(np.zeros(T, np.int32)), jnp.asarray(HI))
     bf16 = jnp.bfloat16
@@ -101,8 +98,8 @@ def gen(model: Path, out: Path, T: int, seed: int) -> None:
     try:
         jnp.bfloat16 = jnp.float32
         for s in range(NSLOT):
-            o = dm.forward(p, j(X), j(G), j(M), ma, attn="einsum", compact=cap, with_core=True, inv=(j(INV), j(OCC)),
-                           abmod=abmod, cast_slot=jnp.full((1, T), s, jnp.int32))
+            o = pol(j(X), j(G), j(M), attn="einsum", with_core=True, inv=(j(INV), j(OCC)), abmod=abmod,
+                    cast_slot=jnp.full((1, T), s, jnp.int32), layout="dense")
             o = jax.tree_util.tree_map(lambda a: np.asarray(a, np.float64)[0], o)
             if s == 0:
                 ref.update(type=o[0], cell=o[1], target=o[2], chg=o[3][:, None], slot=o[4][0], core=o[5])

@@ -103,12 +103,14 @@ tensor is its own function, in chunks of 32768 values.
 ## 5. The forward
 
 `botnet.lua` computes in doubles, with the weights as float32 values. The forward follows dota-bc-bot's
-`dotabc.model.forward`:
+`dotapolicy` `MidLanePolicy.forward` (fast10 encoder):
 
-- **Tokens**: `tok1` / `tok2` on the unit columns, `glob` on the globals, the inventory through `inv1` / `inv2` into
-  the global token, abilities (`ab1` / `ab2` + `abemb`) max-pooled per hero through `abmax.o` / `abmax.t` into the
-  hero tokens, modifiers (`mod.*`) into their unit's token, KV rows (`hkv`, `ukv`).
-- **Mixer**: `layerN` blocks (gated, with a latent-query pool), then the pool of the global and unit tokens (`pool`).
+- **Tokens**: `tok1` on the unit columns, `glob` on the globals, the inventory through `inv1` / `inv2` into the global
+  token, abilities (`ab1` on the dynamic columns, `ab1_kv` on the KV columns, + `abemb`) max-pooled per hero through
+  `abmax.o` / `abmax.t` into the hero tokens, the modifier bag (`mod.emb`, `mod.m1`; ReLU when `mod_bag` is 1) into
+  its unit's token, KV rows (`hkv`, `ukv`).
+- **Encoder**: `fast10.hopN` blocks: an M-latent softmax pool over the unit tokens, the latents' MLP, a gated per-unit
+  MLP; then the pool of the global token, the max over the units and the M latents (`pool`).
 - **Temporal core**: `tattnN` blocks over the steps of the context (section 2), at most the last `band`, in a ring
   of `band` keys. Rotary core: RMSNorm, the query and the new key rotated by the step's position (GPT-NeoX halves,
   frequencies `trope^(-2i/D)` in float32), no biases.

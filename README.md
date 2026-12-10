@@ -124,17 +124,17 @@ valid frames (the core's 256-step ring wraps) and the JAX forward's heads and co
 matmuls run in float32:
 
 ```bash
-python lua_net/parity_dotabc.py gen PATH/model.txt OUT     # dota-bc-bot's environment
+(cd dota-bc-bot && uv run python ../dota-workshop/lua_net/parity_dotabc.py gen PATH/model.txt OUT)
 python lua_net/parity_dotabc.py check OUT                  # this repository's environment
 ```
 
 `check` runs botnet.lua in LuaJIT with the JIT off and prints max |JAX - Lua| per head and for the core state;
-masked entries must agree exactly; it fails above 1e-3. On a 4-update W64 model trained on dota-bc-bot's test
-fixture, every head agrees to below 2.0e-7 and the core state to 1.1e-6 (|core| up to 2.6): float32 against double.
+masked entries must agree exactly; it fails above 1e-3. On the released W64, every head agrees to below 1.2e-5 and
+the core state to 1.4e-5 (|core| up to 16.5) over 330 frames: float32 against double.
 
-`luabot/test/fixtures/nf45` holds a small model (width 16, rotary RMSNorm core) with 16 frames and a reference
-forward's float32 outputs. `test_botnet.py` checks botnet.lua against it at 1e-5 (the observed differences are below
-1e-6).
+`luabot/test/fixtures/nf45` holds a small random fast10 model (width 16, 2 hops of 4 latents, a rotary RMSNorm core
+of 2 blocks, band 6) with 16 frames and dota-bc-bot's JAX outputs for them (`parity_dotabc.py gen`). `test_botnet.py`
+checks botnet.lua against it at 1e-5 (the observed differences are below 6.2e-6).
 
 ## 6. Model layout
 
@@ -144,8 +144,8 @@ rotary core (RoPE, RMSNorm, no biases) whose context follows training's crops. A
 another `NF` or `NG`, file version, layout meta, an unknown tensor name, a file without its `crop` / `tower_t2` meta,
 or one with core biases or offset tables (the format before the core's explicit metadata: export it again).
 
-Both of dota-bc-bot's entity encoders load: the token stack (`tok1`/`tok2`, `layer*`) and fast10 (the `fast10` meta:
-hops and latents, tensors `fast10.hop*`; `mod_bag` sets its modifier bag's activation). The bot sees lane creeps within 3200 of its hero, dota-parse's
+The entity encoder is dota-bc-bot's fast10 (the `fast10` meta: hops and latents, tensors `fast10.hop*`; `mod_bag` sets
+its modifier bag's activation). A file without the `fast10` meta (the earlier token-stack encoder) is refused. The bot sees lane creeps within 3200 of its hero, dota-parse's
 `stepdata.VIEW`.
 
 ## 7. Speed
