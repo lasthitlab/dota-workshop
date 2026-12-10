@@ -80,10 +80,15 @@ python lua_net/build_model.py PATH/model.txt --map PATH/dota-tables/dotatables/m
   data is game-derived and not part of this repository.
 - The generated files are gitignored. Weights never go into git.
 
-**The shipped model** (`w64`, the Workshop default) is dota-bc-bot's W64 (`configs/w64.json`). Its weight files
-(`model.txt`, `model_inputs.txt`, `model_items.txt`, `model_game.json`) are a release asset of this repository, not
-in git; build it with `--stem w64` and `--map` dota-tables's `dotatables/maps/7fc24ff13fcbe684` (the 7.42 / 7.42a
-map).
+**The shipped model** (`w64`, the Workshop default) is the W64 policy of the technical report: dota-bc-bot's fast10
+entity encoder (2 hops, 4 latents) and a 6-block ReLU core, 511,855 parameters, trained for 80k updates (70k WSD + 10k
+cooldown, batch 64) on the first 129 [MidDuel](https://huggingface.co/datasets/lasthitlab/MidDuel) packs; test NLL
+3.5892. Its weight files are not in git but attached to each
+[release](https://github.com/lasthitlab/dota-workshop/releases) of this repository:
+
+- `w64-model.zip`: dota-bc-bot's export (`model.txt`, `model_inputs.txt`, `model_items.txt`, `model_game.json`); build
+  it with `--stem w64` and `--map` dota-tables's `dotatables/maps/7fc24ff13fcbe684` (the 7.42 / 7.42a map);
+- `w64-lua.zip`: the two files that build writes (`w64_net.lua`, `w64_tab.lua`), ready for `luabot/rt/`.
 
 ## 4. Building and installing the addon
 
@@ -139,13 +144,18 @@ rotary core (RoPE, RMSNorm, no biases) whose context follows training's crops. A
 another `NF` or `NG`, file version, layout meta, an unknown tensor name, a file without its `crop` / `tower_t2` meta,
 or one with core biases or offset tables (the format before the core's explicit metadata: export it again).
 
+Both of dota-bc-bot's entity encoders load: the token stack (`tok1`/`tok2`, `layer*`) and fast10 (the `fast10` meta:
+hops and latents, tensors `fast10.hop*`; `mod_bag` sets its modifier bag's activation). An optional `view` meta gives the
+lane-creep radius the model's data was built with; without it the bot uses 1600, the radius of the v1 data.
+
 ## 7. Speed
 
 LuaJIT 2.1 with the JIT off (lupa), one desktop core, W64, per 0.1 s step once the core's window is full:
 
-| model | ms / step | of which: embed, mixer, core, heads |
-|---|---|---|
-| dota-bc-bot W64 | 13.4 - 14.2 | 1.6, 5.4, 4.9 - 5.3, 1.6 |
+| model | weights | ms / step | of which: embed, encoder, core, heads |
+|---|---|---|---|
+| shipped `w64` (fast10) | exact (double) | 10.2 - 10.4 | 0.76, 3.89, 4.25, 1.41 |
+| shipped `w64` (fast10) | +-511 levels | 7.7 - 7.9 | 0.76, 2.34, 3.81, 0.90 |
 
 `python lua_net/time_step.py DIR [--int8]` measures a parity directory. The game's VM is a different build of the
 same interpreter, so absolute times there differ; the quantized forward (`luabot_int8`, the lobby's "fast" precision:
