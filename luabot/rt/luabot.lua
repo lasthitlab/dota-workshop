@@ -263,26 +263,18 @@ local function newrow(u, ent, kind, side, loc, z, hp, health, seen)
           dmg = 0, spa = 0, apt = 0, pspeed = 0, rng = 0, armor = 0, tier = 0,
           vit = nil, fog = 0, level = -1, rk = -1, rst = 0, rty = -1, rsn = 0}  -- (vitals, memory, rune records)
 end
+-- the lane-creep view radius: CFG.bot_net_view, else the model's "view" meta (dota-parse's Recipe view), else 1600
+-- (the v1 data every model without the meta was trained on)
+local VIEW = tonumber(CFG.bot_net_view) or NET.view or 1600
+local VIEW2 = VIEW * VIEW
 local function isCreep(r) return r.kind >= 2 and r.kind <= 4 end
--- the lane creeps' world places of one side (UNIT_LIST_ALLIED_CREEPS / _ENEMY_CREEPS; no neutral: a lane creep's
--- name has goodguys / badguys), all of them, not only the rows' (the backdoor rule counts every creep near a tower)
-local function laneCreepsAt(list)
-  local out = {}
-  for _, u in ipairs(GetUnitList(list) or {}) do
-    local n = pc(u, "GetUnitName") or ""
-    if pc(u, "IsAlive") and (n:find("goodguys", 1, true) or n:find("badguys", 1, true)) then
-      local at = pc(u, "GetLocation")
-      if at then out[#out + 1] = at end
-    end
-  end
-  return out
-end
 
 local function rows(bot)
   local out = {}
   local team = bot:GetTeam()
   local enemy = team == TEAM_RADIANT and TEAM_DIRE or TEAM_RADIANT
   local loc = bot:GetLocation()
+  local mx, my = loc.x, loc.y
   local me = newrow(bot, ME, 0, 0, loc, round(loc.z), hpOf(bot), 0, false)
   me.mana = bot:GetMana()
   out[1] = facing(me)
@@ -293,15 +285,28 @@ local function rows(bot)
       break
     end
   end
-  for _, enemies in ipairs({false, true}) do
-    for _, c in ipairs(bot:GetNearbyLaneCreeps(1600, enemies) or {}) do
-      -- (no unseen enemy creep: GetNearbyLaneCreeps lists some alive ones with CanBeSeen() false)
-      if c and c:IsAlive() and not (enemies and not c:CanBeSeen()) then
-        local l = c:GetLocation()
-        out[#out + 1] = facing(newrow(c, ukey(c), kindOf(c), enemies and 1 or 0, l, round(l.z), hpOf(c), c:GetHealth(), true))
+  -- Single O(N_creeps) pass over GetUnitList for both VIEW-radius rows and tower backdoor positions (0 redundant queries).
+  local bd_by_side = {[0] = {}, [1] = {}}
+  for _, ks in ipairs({{UNIT_LIST_ALLIED_CREEPS, 0}, {UNIT_LIST_ENEMY_CREEPS, 1}}) do
+    local side = ks[2]
+    local bd_list = bd_by_side[side]
+    for _, c in ipairs(GetUnitList(ks[1]) or {}) do
+      if c and pc(c, "IsAlive") then
+        local nm = pc(c, "GetUnitName") or ""
+        if nm:find("goodguys", 1, true) or nm:find("badguys", 1, true) then
+          local l = pc(c, "GetLocation")
+          if l then
+            bd_list[#bd_list + 1] = l
+            local dx, dy = l.x - mx, l.y - my
+            if dx * dx + dy * dy <= VIEW2 and (side == 0 or pc(c, "CanBeSeen")) then
+              out[#out + 1] = facing(newrow(c, ukey(c), kindOf(c), side, l, round(l.z), hpOf(c), c:GetHealth(), true))
+            end
+          end
+        end
       end
     end
   end
+  S.bd_creeps = bd_by_side
   for _, tm in ipairs({team, enemy}) do
     for tier = 1, 2 do
       local t = GetTower(tm, tier == 1 and TOWER_MID_1 or TOWER_MID_2)
@@ -364,11 +369,12 @@ local function wholeRows(bot, R, step)
     local a = pg("IsHeroAlive", pid)
     if a ~= nil then alive_a = a and 1 or 0 break end
   end
-  local hv = nil
+  local hv, hv_u = nil, nil
   for _, h in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES) or {}) do
     local p = pc(h, "GetLocation")
     if p and pc(h, "IsHero") and not pc(h, "IsIllusion") then
       S.them_name = pc(h, "GetUnitName") or S.them_name
+      hv_u = h
       hv = {pc(h, "IsAlive") and 1 or 0, pc(h, "CanBeSeen") and 1 or 0, f3(p.x), f3(p.y), f3(p.z), f3(nz(pc(h, "GetFacing"))),
             f3(nz(pc(h, "GetHealth"))), f3(nz(pc(h, "GetMaxHealth"))), f3(nz(pc(h, "GetMana"))), f3(nz(pc(h, "GetMaxMana"))),
             f5(nz(pc(h, "GetHealthRegen"))), f5(nz(pc(h, "GetManaRegen"))), f3(nz(pc(h, "GetLevel"))), f3(nz(pc(h, "GetAttackDamage"))),
@@ -395,7 +401,7 @@ local function wholeRows(bot, R, step)
     R[ti].level = R[ti].unit:GetLevel()
   elseif seen then  -- seen beyond rows()' query: the Lua's values (rows()' rounding)
     local at = {x = fround(H[3]), y = fround(H[4])}
-    local r = {unit = nil, ent = THEM, kind = 1, side = 1, x = round(along(at)), y = round(across(at)), z = round(H[5]),
+    local r = {unit = hv_u, ent = THEM, kind = 1, side = 1, x = round(along(at)), y = round(across(at)), z = round(H[5]),
                hp = round(255.0 * H[7] / max(1.0, H[8])), health = 0, seen = true, fx = 0, fy = 0, act = 0, lat = 0, proj = {},
                eid = NOENT, dmg = 0, spa = 0, apt = 0, pspeed = 0, rng = 0, armor = 0, tier = 0,
                vit = nil, fog = 0, level = -1, rk = -1, rst = 0, rty = -1, rsn = 0}
@@ -601,7 +607,7 @@ local function tokens(R, step, at_order, at)
       local b = S.bdp[r.ent]
       if not b then b = {true, -1e9}; S.bdp[r.ent] = b end
       local near = false
-      bd_creeps[r.side] = bd_creeps[r.side] or laneCreepsAt(r.side == 0 and UNIT_LIST_ENEMY_CREEPS or UNIT_LIST_ALLIED_CREEPS)
+      bd_creeps[r.side] = bd_creeps[r.side] or (S.bd_creeps and S.bd_creeps[r.side == 0 and 1 or 0]) or {}
       for _, c in ipairs(bd_creeps[r.side]) do
         if hypot(c.x - r.wx, c.y - r.wy) <= BACKDOOR_R then near = true; break end
       end
@@ -889,15 +895,17 @@ end
 -- ---------------------------------------------------------------- one think
 local tmask, types, um = {}, {}, {}
 local FIRST_ACT = 0.01  -- the first acting time (s from the horn; step 0 observes only)
-local function think()
+-- One step's observation (the network's input frame f), nil when this think is not a new step. think() acts on it;
+-- LUABOT_OBSERVE (below) exposes it alone, for the input parity test against dota-rl's obs_bridge.
+local function observe()
   local bot = GetBot()
-  if not bot or not bot:IsAlive() then return end
+  if not bot or not bot:IsAlive() then return nil end
   local now = DotaTime()
   if S == nil then init(bot) end
   local acting = now >= FIRST_ACT
-  if now < 0 then return end  -- the whole game from the horn (no inference before it)
+  if now < 0 then return nil end  -- the whole game from the horn (no inference before it)
   local step = floor(now / STEP_DT + 1e-6)
-  if step <= S.last_step then return end
+  if step <= S.last_step then return nil end
   S.last_step = step
   local R = rows(bot)
   wholeRows(bot, R, step)
@@ -921,6 +929,13 @@ local function think()
       end
     end
   end
+  return f, step, now, bot, acting
+end
+LUABOT_OBSERVE = observe
+
+local function think()
+  local f, step, now, bot, acting = observe()
+  if not f then return end
   local o = botnet.step(NET, S.st, f, step)
   local x = f.x
   local anyt = false

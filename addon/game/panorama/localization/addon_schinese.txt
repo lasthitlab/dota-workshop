@@ -17,7 +17,7 @@
 	"lhl_temperature"		"采样温度"
 	"lhl_temperature_hint"		"越低越确定，越高越多变。默认 0.50。"
 	"lhl_model"		"模型"
-	"lhl_model_hint"		"w64 = 发布的模型（W64，50.5 万参数，基于 129 包 MidDuel 全 127 英雄中路回放训练）。"
+	"lhl_model_hint"		"w64 = 发布的模型（W64，51.2 万参数，基于 129 包 MidDuel 全 127 英雄中路回放训练）。"
 	"lhl_model_w64"		"w64（BC，127 英雄）"
 	"lhl_precision"		"精度"
 	"lhl_precision_fast"		"快速 (int8)"

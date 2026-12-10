@@ -17,7 +17,7 @@
 	"lhl_temperature"		"Temperature"
 	"lhl_temperature_hint"		"Lower = more deterministic, higher = more varied. Default 0.50."
 	"lhl_model"		"Model"
-	"lhl_model_hint"		"w64 = the released model (W64, 505K params, trained on 129 MidDuel packs across all 127 heroes)."
+	"lhl_model_hint"		"w64 = the released model (W64, 512K params, trained on 129 MidDuel packs across all 127 heroes)."
 	"lhl_model_w64"		"w64 (BC, 127 heroes)"
 	"lhl_precision"		"Precision"
 	"lhl_precision_fast"		"Fast (int8)"

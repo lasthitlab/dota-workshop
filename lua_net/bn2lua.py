@@ -25,7 +25,7 @@ MAXU, NTYPE, NCELL = 16, 6, 64
 # unit columns -> (globals, layout meta version, its lengths, name)
 LAYOUTS = {45: (78, 5, (5,), "45 / 78 (dota-bc-bot)")}
 LAYOUT_TENSOR = "layout"
-META = {"tattn", "trope", "trms", "type_logprior", "policy_version", "crop", "tower_t2"}
+META = {"tattn", "trope", "trms", "type_logprior", "policy_version", "crop", "tower_t2", "fast10", "mod_bag", "view"}
 CHUNK = 32768
 
 

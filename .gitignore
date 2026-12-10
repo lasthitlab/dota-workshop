@@ -8,8 +8,8 @@ luabot/rt/*_net.lua
 luabot/rt/*_tab.lua
 models/
 *.bin
-# dev outputs
-dev/run/
+# dev outputs (local models and runs)
+dev/
 addon/test/out/
 # Panorama compiled by the Workshop Tools (from addon/content/panorama)
 addon/game/panorama/**/*.vxml_c
