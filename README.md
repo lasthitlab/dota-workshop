@@ -145,8 +145,8 @@ another `NF` or `NG`, file version, layout meta, an unknown tensor name, a file 
 or one with core biases or offset tables (the format before the core's explicit metadata: export it again).
 
 Both of dota-bc-bot's entity encoders load: the token stack (`tok1`/`tok2`, `layer*`) and fast10 (the `fast10` meta:
-hops and latents, tensors `fast10.hop*`; `mod_bag` sets its modifier bag's activation). An optional `view` meta gives the
-lane-creep radius the model's data was built with; without it the bot uses 1600, the radius of the v1 data.
+hops and latents, tensors `fast10.hop*`; `mod_bag` sets its modifier bag's activation). The bot sees lane creeps within 3200 of its hero, dota-parse's
+`stepdata.VIEW`.
 
 ## 7. Speed
 

@@ -164,7 +164,7 @@ local function silu_range(y, a, b) for i = a, b do local v = y[i]; y[i] = v / (1
 local KNOWN_LIN = {"tok1", "tok2", "glob", "pool", "type", "cell", "q", "k", "chg", "inv1", "inv2", "ab1", "ab1_kv", "ab2",
   "abmax.o", "abmax.t", "qs", "ks", "cs", "qu", "ku", "ccell", "mod.m1", "mod.m2", "hkv", "ukv"}
 local KNOWN_PLAIN = {"abemb", "mod.emb", "mod.kemb", "hemb", "remb", "tattn", "tln", "trope", "trms", "self_mask",
-  "type_logprior", "no_self_seen", "policy_version", "crop", "tower_t2", "fast10", "mod_bag", "view"}
+  "type_logprior", "no_self_seen", "policy_version", "crop", "tower_t2", "fast10", "mod_bag"}
 local GDSQ_LIN = {"cin", "gx", "gc", "ff1", "ff2", "pkv", "po"}
 local FAST10_LIN = {"w_pool", "lat.ff1", "lat.ff2", "u_ff1", "u_cin", "u_ff2", "u_gc"}
 local FAST10_PLAIN = {"lat.mix_ln", "lat.mix_w", "lat.ff_ln", "lat.out_ln"}
@@ -239,7 +239,6 @@ function M.load(wt, opts)
   end
   net.tower_t2 = T("tower_t2")[1]
   net.crop = T("crop")[1]
-  net.view = t["view"] and t["view"][1] or nil  -- the creep view radius the data was built with (absent: 1600)
   net.remb = T("remb")                  -- the rune spot targets' keys
   net.NR = #net.remb / W
   net.type, net.cell, net.q, net.k = L("type", W, NTYPE), L("cell", W, NCELL), L("q", W, W), L("k", W, W)

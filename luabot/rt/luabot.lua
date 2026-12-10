@@ -263,9 +263,8 @@ local function newrow(u, ent, kind, side, loc, z, hp, health, seen)
           dmg = 0, spa = 0, apt = 0, pspeed = 0, rng = 0, armor = 0, tier = 0,
           vit = nil, fog = 0, level = -1, rk = -1, rst = 0, rty = -1, rsn = 0}  -- (vitals, memory, rune records)
 end
--- the lane-creep view radius: CFG.bot_net_view, else the model's "view" meta (dota-parse's Recipe view), else 1600
--- (the v1 data every model without the meta was trained on)
-local VIEW = tonumber(CFG.bot_net_view) or NET.view or 1600
+-- the lane-creep view radius: dota-parse's stepdata.VIEW, the radius every model's data was built with
+local VIEW = 3200
 local VIEW2 = VIEW * VIEW
 local function isCreep(r) return r.kind >= 2 and r.kind <= 4 end
 
